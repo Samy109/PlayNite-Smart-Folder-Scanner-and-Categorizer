@@ -12,7 +12,7 @@
                          AcceptsReturn="True" MinHeight="70" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" />
             </DockPanel>
 
-            <TextBlock Text="Categories for imported games (comma-separated):" Margin="0,0,0,4" />
+            <TextBlock Text="Extra categories for every imported game (comma-separated, optional):" Margin="0,0,0,4" />
             <TextBox Text="{Binding Settings.Categories}" Margin="0,0,0,12" />
 
             <TextBlock Text="Sub-folder names to ignore (comma-separated):" Margin="0,0,0,4" />
@@ -21,7 +21,11 @@
             <CheckBox Content="Import new games automatically every time Playnite starts" IsChecked="{Binding Settings.AutoImportOnStartup}" Margin="0,0,0,6" />
             <CheckBox Content="Download Steam artwork (cover, background)" IsChecked="{Binding Settings.DownloadSteamArtwork}" Margin="0,0,0,6" />
             <CheckBox Content="Import Steam metadata (description, genres, developer, publisher, release date)" IsChecked="{Binding Settings.ImportSteamMetadata}" Margin="0,0,0,6" />
-            <CheckBox Content="Add Steam genres as categories" IsChecked="{Binding Settings.AddGenresAsCategories}" Margin="0,0,0,6" />
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                <CheckBox Content="Descriptive categories (top Steam tags; IGDB genres and themes for non-Steam games), up to" IsChecked="{Binding Settings.DescriptiveCategories}" VerticalAlignment="Center" />
+                <TextBox Text="{Binding Settings.MaxCategories}" Width="40" Margin="6,0,6,0" />
+                <TextBlock Text="per game" VerticalAlignment="Center" />
+            </StackPanel>
             <CheckBox Content="Rename game to its Steam store name when matched (off = keep the folder name)" IsChecked="{Binding Settings.UseSteamName}" Margin="0,0,0,6" />
             <CheckBox Content="Use the game executable's own icon (falls back to the Steam icon)" IsChecked="{Binding Settings.IconFromExe}" Margin="0,0,0,6" />
             <CheckBox Content="Mark games as uninstalled when their folder disappears" IsChecked="{Binding Settings.MarkMissingUninstalled}" Margin="0,0,0,12" />

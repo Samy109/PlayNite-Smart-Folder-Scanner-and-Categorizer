@@ -129,11 +129,17 @@ namespace SmartFolderScanner
                     Logger.Error(e, "Startup import failed");
                 }
 
+                try
+                {
+                    if (Settings.DescriptiveCategories && Settings.CategoryRulesApplied < CategoryRulesVersion) RefreshCategoriesWithProgress();
+                }
+                catch (Exception e)
+                {
+                    Logger.Error(e, "Updating categories failed");
+                }
+
                 Task.Run(() =>
                 {
-                    try { ApplyGenreCategories(); }
-                    catch (Exception e) { Logger.Error(e, "Applying genre categories failed"); }
-
                     try { CorrectEarlierPicks(); }
                     catch (Exception e) { Logger.Error(e, "Re-checking earlier picks failed"); }
 
@@ -266,14 +272,15 @@ namespace SmartFolderScanner
                         summary.LowConfidence.Add($"{result.Name} -> {result.Chosen.RelativePath}");
                     }
 
-                    Stage(1, "Looking up Steam artwork and details...");
-                    var meta = BuildMetadata(result, gameId, steam);
+                    Stage(1, "Looking up artwork and details (Steam, then IGDB)...");
+                    var meta = BuildMetadata(result, gameId, steam, out var autoCats);
 
                     Stage(2, "Downloading artwork and adding to library...");
                     try
                     {
                         PlayniteApi.Database.ImportGame(meta, this);
                         newPicks[gameId] = result.Chosen.RelativePath;
+                        RememberAutoCategories(gameId, autoCats);
                         summary.Added++;
                         summary.AddedNames.Add($"{meta.Name}  ->  {result.Chosen.RelativePath}");
                     }
@@ -287,47 +294,304 @@ namespace SmartFolderScanner
             }
 
             p.Text = $"Importing games: {total} of {total}  (100%){Environment.NewLine}Done.";
+            SaveAutoCategories();
         }
 
-        /// <summary>
-        /// One-time pass (repeated only when the option is switched on again): gives every game from this plugin a
-        /// category for each of its genres. New imports get them directly in BuildMetadata.
-        /// </summary>
-        public void ApplyGenreCategories()
+        // ------------------------------------------------------------------ descriptive categories
+
+        /// <summary>Bump when the category rules change, so the library is re-categorised once (with progress).</summary>
+        public const int CategoryRulesVersion = 1;
+
+        private static readonly Guid IgdbPluginId = Guid.Parse("000001db-dbd1-46c6-b5d0-b1ba559d10e4");
+        private readonly object autoCategoriesLock = new object();
+        private Dictionary<string, List<string>> autoCategories;
+
+        private string AutoCategoriesPath => Path.Combine(GetPluginUserDataPath(), "categories.json");
+
+        /// <summary>gameId -> the categories this plugin assigned (so a refresh replaces only its own, never yours).</summary>
+        private Dictionary<string, List<string>> AutoCategories
         {
-            if (!Settings.AddGenresAsCategories || Settings.GenreCategoriesApplied) return;
-
-            var updated = 0;
-            var games = PlayniteApi.Database.Games.Where(g => g.PluginId == Id && g.GenreIds != null && g.GenreIds.Count > 0).ToList();
-            using (PlayniteApi.Database.BufferedUpdate())
+            get
             {
-                foreach (var game in games)
+                lock (autoCategoriesLock)
                 {
-                    var ids = game.CategoryIds ?? new List<Guid>();
-                    var changed = false;
-                    foreach (var genre in game.Genres ?? new List<Genre>())
+                    if (autoCategories != null) return autoCategories;
+                    try
                     {
-                        if (string.IsNullOrWhiteSpace(genre?.Name)) continue;
-                        var category = PlayniteApi.Database.Categories.Add(genre.Name); // returns the existing one when present
-                        if (!ids.Contains(category.Id))
-                        {
-                            ids.Add(category.Id);
-                            changed = true;
-                        }
+                        autoCategories = File.Exists(AutoCategoriesPath)
+                            ? Serialization.FromJsonFile<Dictionary<string, List<string>>>(AutoCategoriesPath)
+                            : null;
+                    }
+                    catch (Exception e)
+                    {
+                        Logger.Warn(e, "Could not read categories.json");
                     }
 
-                    if (changed)
-                    {
-                        game.CategoryIds = ids;
-                        PlayniteApi.Database.Games.Update(game);
-                        updated++;
-                    }
+                    autoCategories = autoCategories ?? new Dictionary<string, List<string>>();
+                    return autoCategories;
+                }
+            }
+        }
+
+        private void RememberAutoCategories(string gameId, List<string> names)
+        {
+            if (names == null) return;
+            var all = AutoCategories;
+            lock (autoCategoriesLock) all[gameId] = names;
+        }
+
+        private void SaveAutoCategories()
+        {
+            var all = AutoCategories;
+            lock (autoCategoriesLock)
+            {
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(AutoCategoriesPath));
+                    File.WriteAllText(AutoCategoriesPath, Serialization.ToJson(all, true));
+                }
+                catch (Exception e)
+                {
+                    Logger.Warn(e, "Could not write categories.json");
+                }
+            }
+        }
+
+        /// <summary>Gives the game exactly <paramref name="names"/> as its plugin categories; your own categories are kept.</summary>
+        private bool SetAutoCategories(Game game, List<string> names, HashSet<string> removedNames)
+        {
+            List<string> old;
+            var all = AutoCategories;
+            lock (autoCategoriesLock) all.TryGetValue(game.GameId, out old);
+
+            // Earlier versions put the game's genre names into categories without recording them.
+            old = old ?? game.Genres?.Select(g => g.Name).ToList() ?? new List<string>();
+
+            var fixedCats = new HashSet<string>(SmartFolderScannerSettings.SplitList(Settings.Categories), StringComparer.OrdinalIgnoreCase);
+            var oldSet = new HashSet<string>(old, StringComparer.OrdinalIgnoreCase);
+            var newSet = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
+            var ids = game.CategoryIds?.ToList() ?? new List<Guid>();
+            var before = new HashSet<Guid>(ids);
+
+            foreach (var id in ids.ToList())
+            {
+                var c = PlayniteApi.Database.Categories.Get(id);
+                if (c != null && oldSet.Contains(c.Name) && !newSet.Contains(c.Name) && !fixedCats.Contains(c.Name))
+                {
+                    ids.Remove(id);
+                    removedNames?.Add(c.Name);
                 }
             }
 
-            Settings.GenreCategoriesApplied = true;
-            SavePluginSettings(Settings);
-            Logger.Info($"Added genre categories to {updated} game(s)");
+            foreach (var n in names)
+            {
+                var c = PlayniteApi.Database.Categories.Add(n); // existing one when present
+                if (!ids.Contains(c.Id)) ids.Add(c.Id);
+            }
+
+            lock (autoCategoriesLock) all[game.GameId] = names;
+            if (before.SetEquals(ids)) return false;
+            game.CategoryIds = ids.Count > 0 ? ids : null;
+            return true;
+        }
+
+        private static int? SteamAppId(Game game)
+        {
+            var link = game.Links?.FirstOrDefault(l => l.Name == "Steam" && l.Url != null);
+            var m = link == null ? null : Regex.Match(link.Url, @"/app/(\d+)");
+            return m != null && m.Success ? int.Parse(m.Groups[1].Value) : (int?)null;
+        }
+
+        /// <summary>Re-categorises every game from this plugin behind the progress window. Must be called on the UI thread.</summary>
+        public void RefreshCategoriesWithProgress()
+        {
+            if (!Settings.DescriptiveCategories) return;
+            if (Interlocked.CompareExchange(ref importRunning, 1, 0) != 0) return;
+            try
+            {
+                var games = PlayniteApi.Database.Games.Where(g => g.PluginId == Id && !string.IsNullOrEmpty(g.GameId)).OrderBy(g => g.Name).ToList();
+                var updated = 0;
+                if (games.Count > 0)
+                {
+                    PlayniteApi.Dialogs.ActivateGlobalProgress(
+                        p => updated = RefreshCategories(games, p),
+                        new GlobalProgressOptions("Smart Folder Scanner: updating categories...", true) { IsIndeterminate = false });
+                }
+                else
+                {
+                    Settings.CategoryRulesApplied = CategoryRulesVersion;
+                    SavePluginSettings(Settings);
+                }
+
+                if (updated > 0)
+                {
+                    PlayniteApi.Notifications.Add(new NotificationMessage("SmartFolderScanner_categories",
+                        $"Smart Folder Scanner updated the categories of {updated} game(s).", NotificationType.Info));
+                }
+            }
+            finally
+            {
+                Interlocked.Exchange(ref importRunning, 0);
+            }
+        }
+
+        private int RefreshCategories(List<Game> games, GlobalProgressActionArgs p)
+        {
+            p.IsIndeterminate = false;
+            p.ProgressMaxValue = games.Count;
+            p.CurrentProgressValue = 0;
+            var removedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var updated = 0;
+            var cancelled = false;
+
+            using (var steam = new SteamStore())
+            {
+                for (var i = 0; i < games.Count; i++)
+                {
+                    if (p.CancelToken.IsCancellationRequested) { cancelled = true; break; }
+                    var game = games[i];
+                    var appId = SteamAppId(game);
+                    p.Text = $"Updating categories: {i + 1} of {games.Count}  ({(int)(100.0 * i / games.Count)}%)" +
+                             $"{Environment.NewLine}{game.Name}{Environment.NewLine}{(appId != null ? "Reading Steam tags..." : "Asking IGDB for genres and themes...")}";
+
+                    try
+                    {
+                        List<string> ranked = null;
+                        var changed = false;
+                        if (appId != null)
+                        {
+                            var app = steam.GetApp(appId.Value);
+                            if (app != null)
+                            {
+                                ranked = app.Tags;
+                                if (Settings.ImportSteamMetadata && (game.TagIds == null || game.TagIds.Count == 0) && app.Tags.Count > 0)
+                                {
+                                    game.TagIds = app.Tags.Select(t => PlayniteApi.Database.Tags.Add(t).Id).Distinct().ToList();
+                                    changed = true;
+                                }
+                            }
+                        }
+                        else
+                        {
+                            var igdb = QueryIgdb(game, false);
+                            if (igdb != null)
+                            {
+                                ranked = igdb.Ranked;
+                                if ((game.GenreIds == null || game.GenreIds.Count == 0) && igdb.Genres.Count > 0)
+                                {
+                                    game.GenreIds = igdb.Genres.Select(g => PlayniteApi.Database.Genres.Add(g).Id).Distinct().ToList();
+                                    changed = true;
+                                }
+
+                                if ((game.TagIds == null || game.TagIds.Count == 0) && igdb.Themes.Count > 0)
+                                {
+                                    game.TagIds = igdb.Themes.Select(t => PlayniteApi.Database.Tags.Add(t).Id).Distinct().ToList();
+                                    changed = true;
+                                }
+                            }
+                        }
+
+                        if (ranked != null)
+                        {
+                            var cats = CategoryBuilder.Build(ranked, Math.Max(1, Settings.MaxCategories));
+                            changed |= SetAutoCategories(game, cats, removedNames);
+                            Logger.Info($"Categories for {game.Name} ({(appId != null ? "Steam tags" : "IGDB")}): {string.Join(", ", cats)}");
+                        }
+                        else
+                        {
+                            Logger.Info($"No category source found for {game.Name}");
+                        }
+
+                        if (changed)
+                        {
+                            PlayniteApi.Database.Games.Update(game);
+                            updated++;
+                        }
+                    }
+                    catch (Exception e)
+                    {
+                        Logger.Warn(e, $"Could not update categories for {game.Name}");
+                    }
+
+                    p.CurrentProgressValue = i + 1;
+                }
+            }
+
+            // drop categories this plugin created that no game uses any more ("Indie", "Early Access"...)
+            foreach (var name in removedNames)
+            {
+                var cat = PlayniteApi.Database.Categories.FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
+                if (cat != null && !PlayniteApi.Database.Games.Any(g => g.CategoryIds != null && g.CategoryIds.Contains(cat.Id)))
+                {
+                    PlayniteApi.Database.Categories.Remove(cat.Id);
+                }
+            }
+
+            SaveAutoCategories();
+            if (!cancelled)
+            {
+                Settings.CategoryRulesApplied = CategoryRulesVersion;
+                SavePluginSettings(Settings);
+            }
+
+            p.Text = $"Updating categories: {games.Count} of {games.Count}  (100%){Environment.NewLine}Done.";
+            return updated;
+        }
+
+        // ------------------------------------------------------------------ IGDB (Playnite's built-in IGDB plugin)
+
+        private sealed class IgdbData
+        {
+            public List<string> Genres = new List<string>();
+            public List<string> Themes = new List<string>();
+            public MetadataFile Cover;
+            public MetadataFile Background;
+            public string Description;
+            public List<string> Developers = new List<string>();
+            public List<string> Publishers = new List<string>();
+            public ReleaseDate? ReleaseDate;
+            public List<string> Ranked => Genres.Concat(Themes).ToList();
+        }
+
+        private static List<string> PropNames(IEnumerable<MetadataProperty> props) =>
+            props?.OfType<MetadataNameProperty>().Select(n => n.Name).Where(n => !string.IsNullOrWhiteSpace(n)).ToList() ?? new List<string>();
+
+        /// <summary>
+        /// Asks the IGDB plugin that ships with Playnite (no API key, automatic name match, no dialogs).
+        /// Returns null when the plugin is missing/disabled or IGDB has no match.
+        /// </summary>
+        private IgdbData QueryIgdb(Game game, bool full)
+        {
+            var igdb = PlayniteApi.Addons.Plugins.OfType<MetadataPlugin>().FirstOrDefault(pl => pl.Id == IgdbPluginId);
+            if (igdb == null) return null;
+            try
+            {
+                using (var provider = igdb.GetMetadataProvider(new MetadataRequestOptions(game, true)))
+                {
+                    var fields = provider?.AvailableFields;
+                    if (fields == null || fields.Count == 0) return null;
+                    var args = new GetMetadataFieldArgs();
+                    var d = new IgdbData();
+                    if (fields.Contains(MetadataField.Genres)) d.Genres = PropNames(provider.GetGenres(args));
+                    if (fields.Contains(MetadataField.Tags)) d.Themes = PropNames(provider.GetTags(args));
+                    if (full)
+                    {
+                        if (fields.Contains(MetadataField.CoverImage)) d.Cover = provider.GetCoverImage(args);
+                        if (fields.Contains(MetadataField.BackgroundImage)) d.Background = provider.GetBackgroundImage(args);
+                        if (fields.Contains(MetadataField.Description)) d.Description = provider.GetDescription(args);
+                        if (fields.Contains(MetadataField.Developers)) d.Developers = PropNames(provider.GetDevelopers(args));
+                        if (fields.Contains(MetadataField.Publishers)) d.Publishers = PropNames(provider.GetPublishers(args));
+                        if (fields.Contains(MetadataField.ReleaseDate)) d.ReleaseDate = provider.GetReleaseDate(args);
+                    }
+
+                    return d;
+                }
+            }
+            catch (Exception e)
+            {
+                Logger.Warn(e, $"IGDB lookup failed for {game.Name}");
+                return null;
+            }
         }
 
         // ------------------------------------------------------------------ Steam retries
@@ -343,7 +607,7 @@ namespace SmartFolderScanner
         /// </summary>
         private void RetrySteamWhereMissing()
         {
-            if (!(Settings.DownloadSteamArtwork || Settings.ImportSteamMetadata || Settings.AddGenresAsCategories)) return;
+            if (!(Settings.DownloadSteamArtwork || Settings.ImportSteamMetadata || Settings.DescriptiveCategories)) return;
 
             Dictionary<string, int> state;
             try { state = File.Exists(SteamStatePath) ? Serialization.FromJsonFile<Dictionary<string, int>>(SteamStatePath) : null; }
@@ -462,16 +726,16 @@ namespace SmartFolderScanner
                 }
             }
 
-            if (Settings.AddGenresAsCategories && app.Genres.Count > 0)
+            if (Settings.ImportSteamMetadata && (game.TagIds == null || game.TagIds.Count == 0) && app.Tags.Count > 0)
             {
-                var ids = game.CategoryIds ?? new List<Guid>();
-                foreach (var g in app.Genres)
-                {
-                    var category = PlayniteApi.Database.Categories.Add(g);
-                    if (!ids.Contains(category.Id)) { ids.Add(category.Id); changed = true; }
-                }
+                game.TagIds = app.Tags.Select(t => PlayniteApi.Database.Tags.Add(t).Id).Distinct().ToList();
+                changed = true;
+            }
 
-                game.CategoryIds = ids;
+            if (Settings.DescriptiveCategories && app.Tags.Count > 0)
+            {
+                changed |= SetAutoCategories(game, CategoryBuilder.Build(app.Tags, Math.Max(1, Settings.MaxCategories)), null);
+                SaveAutoCategories();
             }
 
             if (changed)
@@ -592,8 +856,9 @@ namespace SmartFolderScanner
             }
         }
 
-        private GameMetadata BuildMetadata(GameScanResult result, string gameId, SteamStore steam)
+        private GameMetadata BuildMetadata(GameScanResult result, string gameId, SteamStore steam, out List<string> autoCats)
         {
+            autoCats = null;
             var meta = new GameMetadata
             {
                 GameId = gameId,
@@ -606,7 +871,7 @@ namespace SmartFolderScanner
             };
 
             SteamAppInfo app = null;
-            if (Settings.DownloadSteamArtwork || Settings.ImportSteamMetadata || Settings.AddGenresAsCategories || Settings.UseSteamName)
+            if (Settings.DownloadSteamArtwork || Settings.ImportSteamMetadata || Settings.DescriptiveCategories || Settings.UseSteamName)
             {
                 try
                 {
@@ -621,9 +886,42 @@ namespace SmartFolderScanner
                 }
             }
 
+            var max = Math.Max(1, Settings.MaxCategories);
             if (app != null)
             {
                 ApplySteam(meta, app);
+                if (Settings.DescriptiveCategories) autoCats = CategoryBuilder.Build(app.Tags, max);
+            }
+            else if (Settings.DownloadSteamArtwork || Settings.ImportSteamMetadata || Settings.DescriptiveCategories)
+            {
+                // not on Steam: Playnite's IGDB plugin
+                var igdb = QueryIgdb(new Game(result.Name) { InstallDirectory = result.FolderPath }, true);
+                Logger.Info(igdb == null ? $"{result.Name}: no IGDB match either" : $"{result.Name}: using IGDB");
+                if (igdb != null)
+                {
+                    if (Settings.DownloadSteamArtwork)
+                    {
+                        meta.CoverImage = igdb.Cover;
+                        meta.BackgroundImage = igdb.Background;
+                    }
+
+                    if (Settings.ImportSteamMetadata)
+                    {
+                        if (!string.IsNullOrWhiteSpace(igdb.Description)) meta.Description = igdb.Description;
+                        if (igdb.Genres.Count > 0) meta.Genres = Names(igdb.Genres);
+                        if (igdb.Themes.Count > 0) meta.Tags = Names(igdb.Themes);
+                        if (igdb.Developers.Count > 0) meta.Developers = Names(igdb.Developers);
+                        if (igdb.Publishers.Count > 0) meta.Publishers = Names(igdb.Publishers);
+                        if (igdb.ReleaseDate.HasValue) meta.ReleaseDate = igdb.ReleaseDate;
+                    }
+
+                    if (Settings.DescriptiveCategories) autoCats = CategoryBuilder.Build(igdb.Ranked, max);
+                }
+            }
+
+            if (autoCats != null)
+            {
+                foreach (var c in autoCats) meta.Categories.Add(new MetadataNameProperty(c));
             }
 
             if (Settings.IconFromExe)
@@ -659,14 +957,11 @@ namespace SmartFolderScanner
                 if (app.Developers.Count > 0) meta.Developers = Names(app.Developers);
                 if (app.Publishers.Count > 0) meta.Publishers = Names(app.Publishers);
                 if (app.Genres.Count > 0) meta.Genres = Names(app.Genres);
+                if (app.Tags.Count > 0) meta.Tags = Names(app.Tags);
                 if (app.ReleaseDate.HasValue) meta.ReleaseDate = new ReleaseDate(app.ReleaseDate.Value);
                 meta.Links = new List<Link> { new Link("Steam", app.StoreUrl) };
             }
 
-            if (Settings.AddGenresAsCategories)
-            {
-                foreach (var g in app.Genres) meta.Categories.Add(new MetadataNameProperty(g));
-            }
         }
 
         private static HashSet<MetadataProperty> Names(IEnumerable<string> names) =>

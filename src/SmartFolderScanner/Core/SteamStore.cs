@@ -23,6 +23,9 @@ namespace SmartFolderScanner.Core
         public List<string> Developers { get; set; } = new List<string>();
         public List<string> Publishers { get; set; } = new List<string>();
         public List<string> Genres { get; set; } = new List<string>();
+
+        /// <summary>Steam user tags, most-voted first ("Base Building", "Colony Sim", "World War II"...).</summary>
+        public List<string> Tags { get; set; } = new List<string>();
         public DateTime? ReleaseDate { get; set; }
         public string StoreUrl => $"https://store.steampowered.com/app/{AppId}/";
     }
@@ -92,6 +95,30 @@ namespace SmartFolderScanner.Core
             }
         }
 
+        private static Dictionary<int, string> tagNames;
+        private static readonly object TagNamesLock = new object();
+
+        /// <summary>Steam's tag id -> English name list (about 450 tags), fetched once per Playnite session.</summary>
+        private Dictionary<int, string> TagNames()
+        {
+            lock (TagNamesLock)
+            {
+                if (tagNames != null) return tagNames;
+                try
+                {
+                    var list = GetJson<TagListEnvelope>("https://api.steampowered.com/IStoreService/GetTagList/v1/?language=english");
+                    var map = list?.Response?.Tags?.Where(t => !string.IsNullOrWhiteSpace(t.Name))
+                        .GroupBy(t => t.TagId).ToDictionary(g => g.Key, g => g.First().Name);
+                    if (map != null && map.Count > 0) tagNames = map; // only cache a good answer, retry next time otherwise
+                    return map ?? new Dictionary<int, string>();
+                }
+                catch (Exception)
+                {
+                    return new Dictionary<int, string>();
+                }
+            }
+        }
+
         public List<SteamSearchHit> Search(string term)
         {
             var url = "https://store.steampowered.com/api/storesearch/?l=english&cc=US&term=" + Uri.EscapeDataString(term);
@@ -152,6 +179,12 @@ namespace SmartFolderScanner.Core
 
             // Some games list no official genres (e.g. Lightyear Frontier). Steam's genre names also exist as user
             // tags, so fall back to those tags; other tags ("Farming Sim", "Mechs") are not genres and are ignored.
+            if (item.TagIds != null)
+            {
+                var names = TagNames();
+                info.Tags = item.TagIds.Where(names.ContainsKey).Select(t => names[t]).ToList();
+            }
+
             if (info.Genres.Count == 0 && item.TagIds != null)
             {
                 info.Genres = item.TagIds.Where(GenreTags.ContainsKey).Select(t => GenreTags[t]).Distinct().ToList();
@@ -207,6 +240,25 @@ namespace SmartFolderScanner.Core
         }
 
         // ------------------------------------------------------------------ DTOs
+
+        [DataContract]
+        private sealed class TagListEnvelope
+        {
+            [DataMember(Name = "response")] public TagListResponse Response { get; set; }
+        }
+
+        [DataContract]
+        private sealed class TagListResponse
+        {
+            [DataMember(Name = "tags")] public List<TagName> Tags { get; set; }
+        }
+
+        [DataContract]
+        private sealed class TagName
+        {
+            [DataMember(Name = "tagid")] public int TagId { get; set; }
+            [DataMember(Name = "name")] public string Name { get; set; }
+        }
 
         [DataContract]
         private sealed class SearchResponse
