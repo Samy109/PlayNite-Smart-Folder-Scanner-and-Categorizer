@@ -136,6 +136,9 @@ namespace SmartFolderScanner
 
                     try { CorrectEarlierPicks(); }
                     catch (Exception e) { Logger.Error(e, "Re-checking earlier picks failed"); }
+
+                    try { RetrySteamWhereMissing(); }
+                    catch (Exception e) { Logger.Error(e, "Retrying Steam lookups failed"); }
                 });
             }));
         }
@@ -325,6 +328,158 @@ namespace SmartFolderScanner
             Settings.GenreCategoriesApplied = true;
             SavePluginSettings(Settings);
             Logger.Info($"Added genre categories to {updated} game(s)");
+        }
+
+        // ------------------------------------------------------------------ Steam retries
+
+        /// <summary>Bump when Steam matching or genre lookup improves, so earlier misses are retried once.</summary>
+        private const int SteamMatcherVersion = 2;
+
+        private string SteamStatePath => Path.Combine(GetPluginUserDataPath(), "steam.json");
+
+        /// <summary>
+        /// Games that got no Steam match, or matched but got no genres, are looked up again once per matcher version.
+        /// Found data fills in what is missing: Steam artwork, empty details, genres (and genre categories).
+        /// </summary>
+        private void RetrySteamWhereMissing()
+        {
+            if (!(Settings.DownloadSteamArtwork || Settings.ImportSteamMetadata || Settings.AddGenresAsCategories)) return;
+
+            Dictionary<string, int> state;
+            try { state = File.Exists(SteamStatePath) ? Serialization.FromJsonFile<Dictionary<string, int>>(SteamStatePath) : null; }
+            catch (Exception) { state = null; }
+            state = state ?? new Dictionary<string, int>();
+
+            var fixedGames = new List<string>();
+            var candidates = PlayniteApi.Database.Games.Where(g => g.PluginId == Id && !string.IsNullOrEmpty(g.GameId)).ToList();
+            using (var steam = new SteamStore())
+            {
+                foreach (var game in candidates)
+                {
+                    var steamLink = game.Links?.FirstOrDefault(l => l.Name == "Steam" && l.Url != null);
+                    var hasGenres = game.GenreIds != null && game.GenreIds.Count > 0;
+                    if (steamLink != null && hasGenres) continue;
+                    if (state.TryGetValue(game.GameId, out var checkedVersion) && checkedVersion >= SteamMatcherVersion) continue;
+                    state[game.GameId] = SteamMatcherVersion;
+
+                    SteamAppInfo app = null;
+                    try
+                    {
+                        var idMatch = steamLink == null ? null : Regex.Match(steamLink.Url, @"/app/(\d+)");
+                        if (idMatch != null && idMatch.Success)
+                        {
+                            app = steam.GetApp(int.Parse(idMatch.Groups[1].Value));
+                        }
+                        else
+                        {
+                            // match on the folder name, not the (possibly user-edited) display name
+                            var folderName = string.IsNullOrEmpty(game.InstallDirectory) ? game.Name : GameNameCleaner.Clean(Path.GetFileName(game.InstallDirectory.TrimEnd('\\')));
+                            app = steam.Find(folderName, out _);
+                        }
+                    }
+                    catch (Exception e)
+                    {
+                        Logger.Warn(e, $"Steam retry failed for {game.Name}");
+                    }
+
+                    if (app == null) continue;
+                    if (ApplyLateSteamData(game, app, steam, steamLink == null))
+                    {
+                        fixedGames.Add(game.Name);
+                        Logger.Info($"Steam data added later for {game.Name}: app {app.AppId} \"{app.Name}\"");
+                    }
+                }
+            }
+
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(SteamStatePath));
+                File.WriteAllText(SteamStatePath, Serialization.ToJson(state, true));
+            }
+            catch (Exception e)
+            {
+                Logger.Warn(e, "Could not write steam.json");
+            }
+
+            if (fixedGames.Count > 0)
+            {
+                PlayniteApi.Notifications.Add(new NotificationMessage("SmartFolderScanner_steamretry",
+                    "Smart Folder Scanner found Steam data for: " + string.Join(", ", fixedGames), NotificationType.Info));
+            }
+        }
+
+        private bool ApplyLateSteamData(Game game, SteamAppInfo app, SteamStore steam, bool newMatch)
+        {
+            var changed = false;
+
+            if (newMatch && Settings.DownloadSteamArtwork)
+            {
+                // Steam artwork replaces whatever a generic metadata source filled in for the unmatched game
+                var cover = DownloadIntoDb(steam, app.CoverUrl, game);
+                if (cover != null) { RemoveDbFile(game.CoverImage); game.CoverImage = cover; changed = true; }
+                var bg = DownloadIntoDb(steam, app.BackgroundUrl, game);
+                if (bg != null) { RemoveDbFile(game.BackgroundImage); game.BackgroundImage = bg; changed = true; }
+            }
+
+            if (Settings.ImportSteamMetadata)
+            {
+                if (newMatch)
+                {
+                    if (string.IsNullOrWhiteSpace(game.Description) && !string.IsNullOrWhiteSpace(app.ShortDescription))
+                    {
+                        game.Description = System.Net.WebUtility.HtmlDecode(app.ShortDescription);
+                        changed = true;
+                    }
+
+                    if ((game.DeveloperIds == null || game.DeveloperIds.Count == 0) && app.Developers.Count > 0)
+                    {
+                        game.DeveloperIds = app.Developers.Select(d => PlayniteApi.Database.Companies.Add(System.Net.WebUtility.HtmlDecode(d).Trim()).Id).Distinct().ToList();
+                        changed = true;
+                    }
+
+                    if ((game.PublisherIds == null || game.PublisherIds.Count == 0) && app.Publishers.Count > 0)
+                    {
+                        game.PublisherIds = app.Publishers.Select(d => PlayniteApi.Database.Companies.Add(System.Net.WebUtility.HtmlDecode(d).Trim()).Id).Distinct().ToList();
+                        changed = true;
+                    }
+
+                    if (game.ReleaseDate == null && app.ReleaseDate.HasValue)
+                    {
+                        game.ReleaseDate = new ReleaseDate(app.ReleaseDate.Value);
+                        changed = true;
+                    }
+
+                    var links = game.Links?.ToList() ?? new List<Link>();
+                    links.Add(new Link("Steam", app.StoreUrl));
+                    game.Links = new System.Collections.ObjectModel.ObservableCollection<Link>(links);
+                    changed = true;
+                }
+
+                if ((game.GenreIds == null || game.GenreIds.Count == 0) && app.Genres.Count > 0)
+                {
+                    game.GenreIds = app.Genres.Select(g => PlayniteApi.Database.Genres.Add(g).Id).Distinct().ToList();
+                    changed = true;
+                }
+            }
+
+            if (Settings.AddGenresAsCategories && app.Genres.Count > 0)
+            {
+                var ids = game.CategoryIds ?? new List<Guid>();
+                foreach (var g in app.Genres)
+                {
+                    var category = PlayniteApi.Database.Categories.Add(g);
+                    if (!ids.Contains(category.Id)) { ids.Add(category.Id); changed = true; }
+                }
+
+                game.CategoryIds = ids;
+            }
+
+            if (changed)
+            {
+                PlayniteApi.Database.Games.Update(game);
+            }
+
+            return changed;
         }
 
         // ------------------------------------------------------------------ remembered picks

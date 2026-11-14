@@ -83,6 +83,13 @@ namespace SmartFolderScanner.Core
             {
                 yield return released;
             }
+
+            // Steam search does not stem: "The Boss Gangsters" finds nothing, "The Boss Gangster" finds the game
+            var singular = Regex.Replace(released, @"\b(\w{4,}?[^s\W])s\b", "$1");
+            if (!singular.Equals(released, StringComparison.OrdinalIgnoreCase) && !singular.Equals(gameName, StringComparison.OrdinalIgnoreCase))
+            {
+                yield return singular;
+            }
         }
 
         public List<SteamSearchHit> Search(string term)
@@ -96,7 +103,7 @@ namespace SmartFolderScanner.Core
         public SteamAppInfo GetApp(int appId)
         {
             var input = "{\"ids\":[{\"appid\":" + appId + "}],\"context\":{\"language\":\"english\",\"country_code\":\"US\"}," +
-                        "\"data_request\":{\"include_assets\":true,\"include_basic_info\":true,\"include_release\":true}}";
+                        "\"data_request\":{\"include_assets\":true,\"include_basic_info\":true,\"include_release\":true,\"include_tag_count\":20}}";
             var url = "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json=" + Uri.EscapeDataString(input);
             var item = GetJson<GetItemsEnvelope>(url)?.Response?.StoreItems?.FirstOrDefault();
             if (item == null || item.Success != 1)
@@ -141,6 +148,13 @@ namespace SmartFolderScanner.Core
             catch (Exception)
             {
                 // genres are optional
+            }
+
+            // Some games list no official genres (e.g. Lightyear Frontier). Steam's genre names also exist as user
+            // tags, so fall back to those tags; other tags ("Farming Sim", "Mechs") are not genres and are ignored.
+            if (info.Genres.Count == 0 && item.TagIds != null)
+            {
+                info.Genres = item.TagIds.Where(GenreTags.ContainsKey).Select(t => GenreTags[t]).Distinct().ToList();
             }
 
             return info;
@@ -228,7 +242,16 @@ namespace SmartFolderScanner.Core
             [DataMember(Name = "assets")] public Assets Assets { get; set; }
             [DataMember(Name = "basic_info")] public BasicInfo BasicInfo { get; set; }
             [DataMember(Name = "release")] public Release Release { get; set; }
+            [DataMember(Name = "tagids")] public List<int> TagIds { get; set; }
         }
+
+        /// <summary>Steam user-tag ids whose names are Steam's official genre names.</summary>
+        private static readonly Dictionary<int, string> GenreTags = new Dictionary<int, string>
+        {
+            [19] = "Action", [21] = "Adventure", [597] = "Casual", [492] = "Indie", [128] = "Massively Multiplayer",
+            [699] = "Racing", [122] = "RPG", [599] = "Simulation", [701] = "Sports", [9] = "Strategy",
+            [493] = "Early Access", [113] = "Free To Play"
+        };
 
         [DataContract]
         private sealed class Assets

@@ -30,19 +30,30 @@ namespace SmartFolderScanner.Core
             gameName = PreReleaseSuffix.Replace(gameName, "");
             var wanted = NameTools.Normalize(gameName);
             var wantedIsNonGame = NonGame.IsMatch(gameName);
+            var wantedLoose = Loose(gameName);
             SteamSearchHit best = null;
             var bestScore = 0.0;
-            var rank = 0;
 
-            foreach (var h in hits ?? Enumerable.Empty<SteamSearchHit>())
+            // never match "X Demo" / "X Soundtrack" to the game X (unless the folder itself is a demo/playtest)
+            var eligible = (hits ?? Enumerable.Empty<SteamSearchHit>())
+                .Select((h, i) => new { h, rank = i + 1 })
+                .Where(x => x.h != null && !string.IsNullOrWhiteSpace(x.h.Name) &&
+                            string.Equals(x.h.Type ?? "app", "app", StringComparison.OrdinalIgnoreCase) &&
+                            (wantedIsNonGame || !NonGame.IsMatch(x.h.Name)))
+                .ToList();
+
+            // How many results share each "Title" of a "Title: Subtitle" name. One means the subtitle is just this
+            // game's full name; several ("Fallout: New Vegas", "Fallout: A Post Nuclear...") means a series.
+            var colonTitles = eligible
+                .Select(x => ColonTitle(x.h.Name))
+                .Where(t => t != null)
+                .GroupBy(t => t)
+                .ToDictionary(g => g.Key, g => g.Count());
+
+            foreach (var x in eligible)
             {
-                rank++;
-                if (h == null || string.IsNullOrWhiteSpace(h.Name)) continue;
-                if (!string.Equals(h.Type ?? "app", "app", StringComparison.OrdinalIgnoreCase)) continue;
-
-                // never match "X Demo" / "X Soundtrack" to the game X (unless the folder itself is a demo/playtest)
-                if (!wantedIsNonGame && NonGame.IsMatch(h.Name)) continue;
-
+                var h = x.h;
+                var rank = x.rank;
                 var norm = NameTools.Normalize(h.Name);
 
                 // "Doom" is not "DOOM 64", "Sudden Strike 5" is not "Sudden Strike 4"
@@ -60,9 +71,23 @@ namespace SmartFolderScanner.Core
                     // "HackHub - Ultimate Hacker Simulator": the store name is the game name plus a " - " tagline.
                     // Only " - " counts; "X: Something" is usually a sequel or spin-off.
                     var dash = h.Name.IndexOf(" - ", StringComparison.Ordinal);
-                    if (dash > 0 && NameTools.Normalize(h.Name.Substring(0, dash)) == wanted)
+                    if (dash > 0 && Loose(h.Name.Substring(0, dash)) == wantedLoose)
                     {
                         candidateScore = Math.Max(candidateScore, 0.9);
+                    }
+
+                    // only a plural/singular difference: "The Boss Gangsters" vs "The Boss Gangster"
+                    if (Loose(h.Name) == wantedLoose)
+                    {
+                        candidateScore = Math.Max(candidateScore, 0.95);
+                    }
+
+                    // "The Boss Gangster: Criminal Empire" for a folder called "The Boss Gangsters", but only when no
+                    // other result shares that title (otherwise it is a series and the subtitle picks the game)
+                    var title = ColonTitle(h.Name);
+                    if (title != null && title == wantedLoose && colonTitles[title] == 1)
+                    {
+                        candidateScore = Math.Max(candidateScore, 0.86);
                     }
                 }
 
@@ -77,6 +102,19 @@ namespace SmartFolderScanner.Core
 
             score = bestScore;
             return bestScore >= AcceptThreshold ? best : null;
+        }
+
+        /// <summary>Normalised name that ignores plural "s" endings ("gangsters" = "gangster", "boss" stays "boss").</summary>
+        public static string Loose(string text)
+        {
+            return string.Concat(NameTools.Tokenize(text).Select(t =>
+                t.Length > 3 && t.EndsWith("s") && !t.EndsWith("ss") ? t.Substring(0, t.Length - 1) : t));
+        }
+
+        private static string ColonTitle(string storeName)
+        {
+            var colon = storeName.IndexOf(':');
+            return colon > 0 ? Loose(storeName.Substring(0, colon)) : null;
         }
 
         private static double Symmetric(string a, string b)
