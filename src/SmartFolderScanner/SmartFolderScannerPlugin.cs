@@ -226,7 +226,9 @@ namespace SmartFolderScanner
         private static HashSet<MetadataProperty> Names(IEnumerable<string> names) =>
             new HashSet<MetadataProperty>(names.Select(n => new MetadataNameProperty(System.Net.WebUtility.HtmlDecode(n).Trim())));
 
-        private static string CleanStoreName(string name) => Regex.Replace(name, @"[™®©]|\p{So}", "").Trim();
+        // Drops (TM)/(R)/(C), symbols and emoji (emoji are surrogate pairs, which \p{So} alone does not match)
+        public static string CleanStoreName(string name) =>
+            Regex.Replace(name, @"[™®©]|\p{So}|[\uD800-\uDBFF][\uDC00-\uDFFF]|️", "").Trim();
 
         private static GameAction PlayAction(GameScanResult result)
         {

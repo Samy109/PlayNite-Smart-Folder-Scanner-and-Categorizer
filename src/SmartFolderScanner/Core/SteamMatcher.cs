@@ -19,10 +19,15 @@ namespace SmartFolderScanner.Core
             @"\b(demo|soundtrack|ost|dlc|season pass|artbook|art book|playtest|dedicated server|sdk|editor|bundle|upgrade|pack)\b",
             RegexOptions.IgnoreCase);
 
+        private static readonly Regex PreReleaseSuffix = new Regex(
+            @"[\s\-:]+(playtest|closed beta|open beta|beta|alpha|early access)\s*$", RegexOptions.IgnoreCase);
+
         public const double AcceptThreshold = 0.82;
 
         public static SteamSearchHit PickBest(string gameName, IEnumerable<SteamSearchHit> hits, out double score)
         {
+            // "ZERO Sievert 2 Playtest" is the playtest build of the store game "ZERO Sievert 2"
+            gameName = PreReleaseSuffix.Replace(gameName, "");
             var wanted = NameTools.Normalize(gameName);
             var wantedIsNonGame = NonGame.IsMatch(gameName);
             SteamSearchHit best = null;
@@ -51,6 +56,14 @@ namespace SmartFolderScanner.Core
                 else
                 {
                     candidateScore = Strip(norm) == Strip(wanted) ? 0.95 : Symmetric(gameName, h.Name);
+
+                    // "HackHub - Ultimate Hacker Simulator": the store name is the game name plus a " - " tagline.
+                    // Only " - " counts; "X: Something" is usually a sequel or spin-off.
+                    var dash = h.Name.IndexOf(" - ", StringComparison.Ordinal);
+                    if (dash > 0 && NameTools.Normalize(h.Name.Substring(0, dash)) == wanted)
+                    {
+                        candidateScore = Math.Max(candidateScore, 0.9);
+                    }
                 }
 
                 candidateScore -= 0.01 * (rank - 1); // Steam's own ordering is a tie-breaker

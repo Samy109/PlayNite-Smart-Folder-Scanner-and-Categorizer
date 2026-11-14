@@ -77,6 +77,12 @@ namespace SmartFolderScanner.Core
             {
                 yield return simpler;
             }
+
+            var released = Regex.Replace(gameName, @"[\s\-:]+(playtest|closed beta|open beta|beta|alpha|early access)\s*$", "", RegexOptions.IgnoreCase);
+            if (!released.Equals(gameName, StringComparison.OrdinalIgnoreCase) && !released.Equals(simpler, StringComparison.OrdinalIgnoreCase))
+            {
+                yield return released;
+            }
         }
 
         public List<SteamSearchHit> Search(string term)

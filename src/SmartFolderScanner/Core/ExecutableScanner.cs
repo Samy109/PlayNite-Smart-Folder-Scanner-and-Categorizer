@@ -258,7 +258,16 @@ namespace SmartFolderScanner.Core
             }
             else
             {
-                var margin = result.Candidates[0].Score - result.Candidates[1].Score;
+                // A DX9 / 32-bit / "_fpb" build of the same exe is not a competing choice; measure the margin
+                // against the best genuinely different executable.
+                var rival = result.Candidates.Skip(1).FirstOrDefault(c => !SameFamily(result.Chosen, c));
+                if (rival == null)
+                {
+                    result.Confidence = Confidence.High;
+                    return result;
+                }
+
+                var margin = result.Candidates[0].Score - rival.Score;
                 result.Confidence = margin >= 40 ? Confidence.High : margin >= 15 ? Confidence.Medium : Confidence.Low;
             }
 
@@ -372,6 +381,24 @@ namespace SmartFolderScanner.Core
             // --- size: real game binaries are big, tools are small (structural bonuses cover tiny stubs)
             var mb = c.Size / (1024.0 * 1024.0);
             c.Add(Math.Min(15, 3 * Math.Log(1 + mb, 2)), "size");
+        }
+
+        private static readonly Regex BitnessSuffix = new Regex(@"^[-_ .]?(x?64|x?86|32|64bit|32bit)$", Opt);
+
+        /// <summary>Same program in another build flavour: "TS4_x64" / "TS4_DX9_x64", "Diablo III" / "Diablo III64".</summary>
+        private static bool SameFamily(ExeCandidate a, ExeCandidate b)
+        {
+            var sa = Path.GetFileNameWithoutExtension(a.FullPath);
+            var sb = Path.GetFileNameWithoutExtension(b.FullPath);
+            if (sa.Equals(sb, StringComparison.OrdinalIgnoreCase)) return true;
+
+            var ca = NoiseForName.Replace(sa, "");
+            var cb = NoiseForName.Replace(sb, "");
+            if (ca.Length > 0 && ca.Equals(cb, StringComparison.OrdinalIgnoreCase)) return true;
+
+            var shorter = sa.Length <= sb.Length ? sa : sb;
+            var longer = sa.Length <= sb.Length ? sb : sa;
+            return longer.StartsWith(shorter, StringComparison.OrdinalIgnoreCase) && BitnessSuffix.IsMatch(longer.Substring(shorter.Length));
         }
 
         private static bool IsSuffixVariant(string stem, string baseStem)
