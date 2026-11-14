@@ -1,0 +1,37 @@
+<UserControl x:Class="SmartFolderScanner.SmartFolderScannerSettingsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="20">
+            <TextBlock Text="Game folders (one per line). Every sub-folder inside is imported as one game, named after the folder."
+                       TextWrapping="Wrap" Margin="0,0,0,6" />
+            <DockPanel Margin="0,0,0,12">
+                <Button DockPanel.Dock="Right" Content="Add folder..." Margin="8,0,0,0" VerticalAlignment="Top"
+                        Command="{Binding AddFolderCommand}" />
+                <TextBox Text="{Binding Settings.ScanFoldersText, UpdateSourceTrigger=PropertyChanged}"
+                         AcceptsReturn="True" MinHeight="70" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" />
+            </DockPanel>
+
+            <TextBlock Text="Categories for imported games (comma-separated):" Margin="0,0,0,4" />
+            <TextBox Text="{Binding Settings.Categories}" Margin="0,0,0,12" />
+
+            <TextBlock Text="Sub-folder names to ignore (comma-separated):" Margin="0,0,0,4" />
+            <TextBox Text="{Binding Settings.IgnoredFolders}" Margin="0,0,0,12" />
+
+            <CheckBox Content="Download Steam artwork (cover, background)" IsChecked="{Binding Settings.DownloadSteamArtwork}" Margin="0,0,0,6" />
+            <CheckBox Content="Import Steam metadata (description, genres, developer, publisher, release date)" IsChecked="{Binding Settings.ImportSteamMetadata}" Margin="0,0,0,6" />
+            <CheckBox Content="Add Steam genres as categories" IsChecked="{Binding Settings.AddGenresAsCategories}" Margin="0,0,0,6" />
+            <CheckBox Content="Rename game to its Steam store name when matched (off = keep the folder name)" IsChecked="{Binding Settings.UseSteamName}" Margin="0,0,0,6" />
+            <CheckBox Content="Use the game executable's own icon (falls back to the Steam icon)" IsChecked="{Binding Settings.IconFromExe}" Margin="0,0,0,6" />
+            <CheckBox Content="Mark games as uninstalled when their folder disappears" IsChecked="{Binding Settings.MarkMissingUninstalled}" Margin="0,0,0,12" />
+
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="Max folder depth to search for executables:" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <TextBox Text="{Binding Settings.MaxScanDepth}" Width="50" />
+            </StackPanel>
+
+            <TextBlock Margin="0,16,0,0" TextWrapping="Wrap" Opacity="0.7"
+                       Text="Tip: main menu > Extensions > Smart Folder Scanner > Preview scan shows which executable will be picked for every folder, and why, without importing anything." />
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

@@ -1,0 +1,86 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.RegularExpressions;
+
+namespace SmartFolderScanner.Core
+{
+    public sealed class SteamSearchHit
+    {
+        public int AppId { get; set; }
+        public string Name { get; set; }
+        public string Type { get; set; } = "app";
+    }
+
+    /// <summary>Picks the Steam store entry that is really the same game, or nothing.</summary>
+    public static class SteamMatcher
+    {
+        private static readonly Regex NonGame = new Regex(
+            @"\b(demo|soundtrack|ost|dlc|season pass|artbook|art book|playtest|dedicated server|sdk|editor|bundle|upgrade|pack)\b",
+            RegexOptions.IgnoreCase);
+
+        public const double AcceptThreshold = 0.82;
+
+        public static SteamSearchHit PickBest(string gameName, IEnumerable<SteamSearchHit> hits, out double score)
+        {
+            var wanted = NameTools.Normalize(gameName);
+            var wantedIsNonGame = NonGame.IsMatch(gameName);
+            SteamSearchHit best = null;
+            var bestScore = 0.0;
+            var rank = 0;
+
+            foreach (var h in hits ?? Enumerable.Empty<SteamSearchHit>())
+            {
+                rank++;
+                if (h == null || string.IsNullOrWhiteSpace(h.Name)) continue;
+                if (!string.Equals(h.Type ?? "app", "app", StringComparison.OrdinalIgnoreCase)) continue;
+
+                // never match "X Demo" / "X Soundtrack" to the game X (unless the folder itself is a demo/playtest)
+                if (!wantedIsNonGame && NonGame.IsMatch(h.Name)) continue;
+
+                var norm = NameTools.Normalize(h.Name);
+
+                // "Doom" is not "DOOM 64", "Sudden Strike 5" is not "Sudden Strike 4"
+                if (Numbers(norm) != Numbers(wanted)) continue;
+
+                double candidateScore;
+                if (norm == wanted)
+                {
+                    candidateScore = 1.0;
+                }
+                else
+                {
+                    candidateScore = Strip(norm) == Strip(wanted) ? 0.95 : Symmetric(gameName, h.Name);
+                }
+
+                candidateScore -= 0.01 * (rank - 1); // Steam's own ordering is a tie-breaker
+
+                if (candidateScore > bestScore)
+                {
+                    bestScore = candidateScore;
+                    best = h;
+                }
+            }
+
+            score = bestScore;
+            return bestScore >= AcceptThreshold ? best : null;
+        }
+
+        private static double Symmetric(string a, string b)
+        {
+            // Both directions must agree, otherwise "Doom" would match "Doom Eternal".
+            return Math.Min(NameTools.Similarity(a, b, false), NameTools.Similarity(b, a, false));
+        }
+
+        private static string Numbers(string normalized)
+        {
+            return string.Join(",", Regex.Matches(normalized, "[0-9]+").Cast<Match>().Select(m => m.Value.TrimStart('0')));
+        }
+
+        private static string Strip(string normalized)
+        {
+            // Edition suffixes that commonly differ between a folder name and the store name
+            return Regex.Replace(normalized, "(complete|definitive|goty|gameoftheyear|enhanced|remastered|deluxe|ultimate|anniversary)?edition$|remastered$", "");
+        }
+    }
+}

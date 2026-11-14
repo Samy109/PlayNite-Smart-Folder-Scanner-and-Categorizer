@@ -1,0 +1,29 @@
+# Smart Folder Scanner
+
+A Playnite library plugin that imports every game in a folder, with:
+
+- **One correct executable per game.** Every `.exe` in the game folder is scored, and the plugin picks the best one. It drops redists, crash handlers, uninstallers, mod loaders and anti-cheat installers. It understands engine layouts: Unity's `X.exe` next to `X_Data`, and Unreal's root launcher instead of the deep `-Win64-Shipping.exe`. It penalizes launchers, config tools, editors, dedicated servers, 32-bit builds when a 64-bit one exists, and render variants (`_DX9`, `_fpb`). It also matches names the way games really name their exes (`TS4` = The Sims 4, `RTV` = Road to Vostok, `SupremeRulerCW`, `wic`).
+- **The folder name is the game name.** It strips repack, scene and version noise (`[FitGirl Repack]`, `by Igruha`, `GOG`, `v1.2.3`, `-CODEX`) and nothing else.
+- **Steam artwork and metadata.** Cover (600x900 library capsule), background (library hero) and optionally the description, genres, developers, publishers and release date. These come from Steam's keyless store APIs. Only a confident name match is used, so you won't get demos, soundtracks or sequels.
+- **Categories.** Every imported game gets the categories you set (default `Local Games`). Steam genres can optionally be added as categories too.
+- **Installer-only folders are skipped** and reported, so they don't get imported as broken games.
+
+## Usage
+
+1. Install the `.pext` (drag it onto Playnite) and restart Playnite.
+2. Add-ons > Extension settings > Libraries > Smart Folder Scanner: add your game folder(s).
+3. **Main menu > Extensions > Smart Folder Scanner > Preview scan** shows the exe picked for every folder, its confidence, the runner-up and the scoring reasons. It doesn't import anything.
+4. Update the library. New games are imported. Games already imported are never changed, so your manual edits stick.
+
+Right-click a game > Smart Folder Scanner gives you:
+- **Re-detect executable**: re-runs the scanner and replaces the play action.
+- **Re-download Steam artwork**: re-fetches the cover and background.
+
+## Build
+
+```
+dotnet build src/SmartFolderScanner -c Release
+%LOCALAPPDATA%\Playnite\Toolbox.exe pack src\SmartFolderScanner\bin\Release dist
+```
+
+Targets .NET Framework 4.6.2 with PlayniteSDK 6.18. Everything in `src/SmartFolderScanner/Core` is plain C# with no Playnite dependency.
