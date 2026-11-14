@@ -13,7 +13,8 @@ A Playnite library plugin that imports every game in a folder, with:
 1. Install the `.pext` (drag it onto Playnite) and restart Playnite.
 2. Add-ons > Extension settings > Libraries > Smart Folder Scanner: add your game folder(s).
 3. **Main menu > Extensions > Smart Folder Scanner > Preview scan** shows the exe picked for every folder, its confidence, the runner-up and the scoring reasons. It doesn't import anything.
-4. New folders are imported automatically every time Playnite starts. You don't need a library update. To import right away, use **Main menu > Extensions > Smart Folder Scanner > Import new games now**. A normal library update also works. Games already imported are never changed, so your manual edits stick.
+4. New folders are imported automatically every time Playnite starts. You don't need a library update. To import right away, use **Main menu > Extensions > Smart Folder Scanner > Import new games now**. A normal library update also works. Every import runs in a progress window that shows each game, what step it's on (detecting the exe, Steam lookup, downloading artwork) and the real percentage.
+5. If a later version of the scanner picks a better exe for a game, the play action is corrected on startup. That only happens if you haven't changed the action yourself; your manual edits always stick.
 
 Right-click a game > Smart Folder Scanner gives you:
 - **Re-detect executable**: re-runs the scanner and replaces the play action.

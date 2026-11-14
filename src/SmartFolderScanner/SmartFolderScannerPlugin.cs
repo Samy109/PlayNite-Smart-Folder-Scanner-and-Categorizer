@@ -11,6 +11,7 @@ using System.Windows.Controls;
 using System.Threading;
 using System.Threading.Tasks;
 using Playnite.SDK;
+using Playnite.SDK.Data;
 using Playnite.SDK.Events;
 using Playnite.SDK.Models;
 using Playnite.SDK.Plugins;
@@ -46,166 +47,335 @@ namespace SmartFolderScanner
 
         // ------------------------------------------------------------------ library import
 
-        private readonly object importLock = new object();
+        /// <summary>1 while an import is running; a second request (startup vs library update) is simply skipped.</summary>
+        private int importRunning;
+
+        /// <summary>Progress units per game: detect exe, Steam lookup, download artwork + add to library.</summary>
+        private const int StepsPerGame = 3;
 
         private sealed class ScanSummary
         {
             public int Added;
+            public bool Cancelled;
             public List<string> AddedNames = new List<string>();
             public List<string> Skipped = new List<string>();
             public List<string> LowConfidence = new List<string>();
 
             public string Text()
             {
-                var sb = new StringBuilder($"Smart Folder Scanner: imported {Added} new game(s).");
+                var sb = new StringBuilder($"Smart Folder Scanner: imported {Added} new game(s){(Cancelled ? " (cancelled)" : "")}.");
                 if (Skipped.Count > 0) sb.Append($" Skipped {Skipped.Count}: {string.Join(", ", Skipped.Take(8))}{(Skipped.Count > 8 ? ", ..." : "")}.");
                 if (LowConfidence.Count > 0) sb.Append($" Please double-check: {string.Join("; ", LowConfidence.Take(5))}.");
                 return sb.ToString();
             }
         }
 
-        /// <summary>Playnite's own library update.</summary>
-        public override IEnumerable<GameMetadata> GetGames(LibraryGetGamesArgs args)
+        private sealed class ImportPlan
         {
-            var games = Scan(args.CancelToken, false, out var summary);
-            if (summary.Added > 0)
+            public Dictionary<string, Game> Existing;
+            public HashSet<string> Seen = new HashSet<string>();
+            public List<KeyValuePair<string, string>> NewFolders = new List<KeyValuePair<string, string>>(); // gameId, folder
+        }
+
+        private ImportPlan MakePlan()
+        {
+            var plan = new ImportPlan
             {
-                PlayniteApi.Notifications.Add(new NotificationMessage("SmartFolderScanner_import", summary.Text(), NotificationType.Info));
+                Existing = PlayniteApi.Database.Games.Where(g => g.PluginId == Id && !string.IsNullOrEmpty(g.GameId))
+                    .GroupBy(g => g.GameId).ToDictionary(g => g.Key, g => g.First())
+            };
+            var roots = (Settings.ScanFolders ?? new List<string>()).Where(Directory.Exists).ToList();
+            var ignored = SmartFolderScannerSettings.SplitList(Settings.IgnoredFolders);
+            foreach (var folder in roots.SelectMany(r => FolderScanner.GameFolders(r, ignored)))
+            {
+                var gameId = GameIdFor(folder);
+                if (!plan.Seen.Add(gameId)) continue;
+                if (!plan.Existing.ContainsKey(gameId)) plan.NewFolders.Add(new KeyValuePair<string, string>(gameId, folder));
             }
 
-            return games;
+            return plan;
+        }
+
+        /// <summary>Playnite's own library update: new folders are imported through the progress window, known ones are reported installed.</summary>
+        public override IEnumerable<GameMetadata> GetGames(LibraryGetGamesArgs args)
+        {
+            var plan = MakePlan();
+            if (plan.NewFolders.Count > 0)
+            {
+                ScanSummary summary = null;
+                PlayniteApi.MainView.UIDispatcher.Invoke(new Action(() => summary = RunImport()));
+                Notify(summary);
+            }
+
+            // Already-imported games: never touch name/exe/artwork the user may have edited, just report them installed.
+            return plan.Existing.Values
+                .Where(g => plan.Seen.Contains(g.GameId))
+                .Select(g => new GameMetadata { GameId = g.GameId, Name = g.Name, InstallDirectory = g.InstallDirectory, IsInstalled = true })
+                .ToList();
         }
 
         /// <summary>Imports new folders on every start, without waiting for Playnite's (daily/manual) library update.</summary>
         public override void OnApplicationStarted(OnApplicationStartedEventArgs args)
         {
             if (!Settings.AutoImportOnStartup) return;
-            Task.Run(() =>
+            PlayniteApi.MainView.UIDispatcher.BeginInvoke(new Action(() =>
             {
                 try
                 {
-                    Scan(CancellationToken.None, true, out var summary);
-                    if (summary.Added > 0)
-                    {
-                        PlayniteApi.Notifications.Add(new NotificationMessage("SmartFolderScanner_import", summary.Text(), NotificationType.Info));
-                    }
+                    Notify(RunImport());
                 }
                 catch (Exception e)
                 {
                     Logger.Error(e, "Startup import failed");
                 }
-            });
+
+                Task.Run(() =>
+                {
+                    try { CorrectEarlierPicks(); }
+                    catch (Exception e) { Logger.Error(e, "Re-checking earlier picks failed"); }
+                });
+            }));
         }
 
         private void ImportNow()
         {
-            ScanSummary summary = null;
-            PlayniteApi.Dialogs.ActivateGlobalProgress(p =>
+            var summary = RunImport();
+            if (summary == null)
             {
-                Scan(p.CancelToken, true, out summary);
-            }, new GlobalProgressOptions("Smart Folder Scanner: importing new games...", true));
+                PlayniteApi.Dialogs.ShowMessage("An import is already running.", Name);
+                return;
+            }
 
-            if (summary == null) return;
-            var msg = summary.Text();
+            var msg = summary.Added == 0 && summary.Skipped.Count == 0 ? "No new game folders found." : summary.Text();
             if (summary.AddedNames.Count > 0) msg += Environment.NewLine + Environment.NewLine + string.Join(Environment.NewLine, summary.AddedNames);
             PlayniteApi.Dialogs.ShowMessage(msg, Name);
         }
 
-        /// <param name="importDirectly">true: new games go straight into the database; false: they are returned to Playnite.</param>
-        private List<GameMetadata> Scan(CancellationToken cancel, bool importDirectly, out ScanSummary summary)
+        private void Notify(ScanSummary summary)
         {
-            summary = new ScanSummary();
-            var games = new List<GameMetadata>();
-            var roots = (Settings.ScanFolders ?? new List<string>()).Where(Directory.Exists).ToList();
-            if (roots.Count == 0)
+            if (summary != null && summary.Added > 0)
             {
-                Logger.Info("No scan folders configured");
-                return games;
+                PlayniteApi.Notifications.Add(new NotificationMessage("SmartFolderScanner_import", summary.Text(), NotificationType.Info));
             }
+        }
 
-            // One import at a time, so a startup import and a library update can never add the same game twice.
-            lock (importLock)
+        /// <summary>
+        /// Imports every new folder behind a modal, determinate progress window. Must be called on the UI thread.
+        /// Returns null when another import is already running.
+        /// </summary>
+        private ScanSummary RunImport()
+        {
+            if (Interlocked.CompareExchange(ref importRunning, 1, 0) != 0) return null;
+            var summary = new ScanSummary();
+            try
             {
-                var existing = PlayniteApi.Database.Games.Where(g => g.PluginId == Id && !string.IsNullOrEmpty(g.GameId))
-                    .GroupBy(g => g.GameId).ToDictionary(g => g.Key, g => g.First());
-                var ignored = SmartFolderScannerSettings.SplitList(Settings.IgnoredFolders);
-                var seen = new HashSet<string>();
-
-                using (var steam = new SteamStore())
+                var plan = MakePlan();
+                if (plan.NewFolders.Count > 0)
                 {
-                    foreach (var folder in roots.SelectMany(r => FolderScanner.GameFolders(r, ignored)))
-                    {
-                        if (cancel.IsCancellationRequested) return games;
-
-                        var gameId = GameIdFor(folder);
-                        if (!seen.Add(gameId)) continue;
-
-                        if (existing.TryGetValue(gameId, out var known))
-                        {
-                            // Already imported: never touch name/exe/artwork the user may have edited, just report it installed.
-                            if (!importDirectly)
-                            {
-                                games.Add(new GameMetadata { GameId = gameId, Name = known.Name, InstallDirectory = folder, IsInstalled = true });
-                            }
-
-                            continue;
-                        }
-
-                        GameScanResult result;
-                        try
-                        {
-                            result = ExecutableScanner.ScanGameFolder(folder, null, Options);
-                        }
-                        catch (Exception e)
-                        {
-                            Logger.Error(e, $"Failed to scan {folder}");
-                            continue;
-                        }
-
-                        if (result.Status != ScanStatus.Ok)
-                        {
-                            summary.Skipped.Add($"{result.FolderName} ({(result.Status == ScanStatus.InstallerOnly ? "installer only" : "no executable")})");
-                            Logger.Info($"Skipped {folder}: {result.Status}");
-                            continue;
-                        }
-
-                        Logger.Info($"{result.Name}: picked {result.Chosen.RelativePath} [{result.Confidence}] " +
-                                    $"{string.Join(", ", result.Chosen.Reasons)}; runner-up {result.RunnerUp?.ToString() ?? "none"}");
-                        if (result.Confidence == Confidence.Low)
-                        {
-                            summary.LowConfidence.Add($"{result.Name} -> {result.Chosen.RelativePath}");
-                        }
-
-                        var meta = BuildMetadata(result, gameId, steam);
-                        if (importDirectly)
-                        {
-                            try
-                            {
-                                PlayniteApi.Database.ImportGame(meta, this);
-                            }
-                            catch (Exception e)
-                            {
-                                Logger.Error(e, $"Failed to import {meta.Name}");
-                                continue;
-                            }
-                        }
-                        else
-                        {
-                            games.Add(meta);
-                        }
-
-                        summary.Added++;
-                        summary.AddedNames.Add($"{meta.Name}  ->  {result.Chosen.RelativePath}");
-                    }
+                    PlayniteApi.Dialogs.ActivateGlobalProgress(
+                        p => ImportFolders(plan, summary, p),
+                        new GlobalProgressOptions("Smart Folder Scanner: preparing import...", true) { IsIndeterminate = false });
                 }
 
                 if (Settings.MarkMissingUninstalled)
                 {
-                    MarkMissingGames(existing.Values, seen);
+                    MarkMissingGames(plan.Existing.Values, plan.Seen);
+                }
+            }
+            finally
+            {
+                Interlocked.Exchange(ref importRunning, 0);
+            }
+
+            return summary;
+        }
+
+        private void ImportFolders(ImportPlan plan, ScanSummary summary, GlobalProgressActionArgs p)
+        {
+            var total = plan.NewFolders.Count;
+            p.IsIndeterminate = false;
+            p.ProgressMaxValue = total * StepsPerGame;
+            p.CurrentProgressValue = 0;
+
+            var newPicks = new Dictionary<string, string>();
+            try
+            {
+                ImportFoldersCore(plan, summary, p, total, newPicks);
+            }
+            finally
+            {
+                RecordPicks(newPicks);
+            }
+        }
+
+        private void ImportFoldersCore(ImportPlan plan, ScanSummary summary, GlobalProgressActionArgs p, int total, Dictionary<string, string> newPicks)
+        {
+            using (var steam = new SteamStore())
+            {
+                for (var i = 0; i < total; i++)
+                {
+                    if (p.CancelToken.IsCancellationRequested)
+                    {
+                        summary.Cancelled = true;
+                        return;
+                    }
+
+                    var gameId = plan.NewFolders[i].Key;
+                    var folder = plan.NewFolders[i].Value;
+                    var label = GameNameCleaner.Clean(Path.GetFileName(folder));
+                    var baseValue = i * StepsPerGame;
+
+                    void Stage(int step, string what)
+                    {
+                        p.CurrentProgressValue = baseValue + step;
+                        p.Text = $"Importing games: {i + 1} of {total}  ({(int)(100.0 * (baseValue + step) / (total * StepsPerGame))}%)" +
+                                 $"{Environment.NewLine}{label}{Environment.NewLine}{what}";
+                    }
+
+                    Stage(0, "Detecting the game executable...");
+                    GameScanResult result;
+                    try
+                    {
+                        result = ExecutableScanner.ScanGameFolder(folder, null, Options);
+                    }
+                    catch (Exception e)
+                    {
+                        Logger.Error(e, $"Failed to scan {folder}");
+                        p.CurrentProgressValue = baseValue + StepsPerGame;
+                        continue;
+                    }
+
+                    if (result.Status != ScanStatus.Ok)
+                    {
+                        summary.Skipped.Add($"{result.FolderName} ({(result.Status == ScanStatus.InstallerOnly ? "installer only" : "no executable")})");
+                        Logger.Info($"Skipped {folder}: {result.Status}");
+                        p.CurrentProgressValue = baseValue + StepsPerGame;
+                        continue;
+                    }
+
+                    Logger.Info($"{result.Name}: picked {result.Chosen.RelativePath} [{result.Confidence}] " +
+                                $"{string.Join(", ", result.Chosen.Reasons)}; runner-up {result.RunnerUp?.ToString() ?? "none"}");
+                    if (result.Confidence == Confidence.Low)
+                    {
+                        summary.LowConfidence.Add($"{result.Name} -> {result.Chosen.RelativePath}");
+                    }
+
+                    Stage(1, "Looking up Steam artwork and details...");
+                    var meta = BuildMetadata(result, gameId, steam);
+
+                    Stage(2, "Downloading artwork and adding to library...");
+                    try
+                    {
+                        PlayniteApi.Database.ImportGame(meta, this);
+                        newPicks[gameId] = result.Chosen.RelativePath;
+                        summary.Added++;
+                        summary.AddedNames.Add($"{meta.Name}  ->  {result.Chosen.RelativePath}");
+                    }
+                    catch (Exception e)
+                    {
+                        Logger.Error(e, $"Failed to import {meta.Name}");
+                    }
+
+                    p.CurrentProgressValue = baseValue + StepsPerGame;
                 }
             }
 
-            return games;
+            p.Text = $"Importing games: {total} of {total}  (100%){Environment.NewLine}Done.";
+        }
+
+        // ------------------------------------------------------------------ remembered picks
+
+        private const string InstallDirPrefix = "{InstallDir}\\";
+        private readonly object picksLock = new object();
+
+        private string PicksPath => Path.Combine(GetPluginUserDataPath(), "picks.json");
+
+        /// <summary>gameId -> executable (relative to the game folder) that this plugin chose.</summary>
+        private Dictionary<string, string> LoadPicks()
+        {
+            try
+            {
+                if (File.Exists(PicksPath))
+                {
+                    return Serialization.FromJsonFile<Dictionary<string, string>>(PicksPath) ?? new Dictionary<string, string>();
+                }
+            }
+            catch (Exception e)
+            {
+                Logger.Warn(e, "Could not read picks.json");
+            }
+
+            return new Dictionary<string, string>();
+        }
+
+        private void RecordPicks(Dictionary<string, string> picks)
+        {
+            if (picks.Count == 0) return;
+            lock (picksLock)
+            {
+                var all = LoadPicks();
+                foreach (var kv in picks) all[kv.Key] = kv.Value;
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(PicksPath));
+                    File.WriteAllText(PicksPath, Serialization.ToJson(all, true));
+                }
+                catch (Exception e)
+                {
+                    Logger.Warn(e, "Could not write picks.json");
+                }
+            }
+        }
+
+        /// <summary>
+        /// Re-runs the scanner for games this plugin imported. When the scanner now prefers a different exe and the
+        /// play action is still exactly the one the plugin set (the user has not changed it), the action is updated.
+        /// </summary>
+        private void CorrectEarlierPicks()
+        {
+            var picks = LoadPicks();
+            var updates = new Dictionary<string, string>();
+            var corrected = new List<string>();
+
+            foreach (var game in PlayniteApi.Database.Games.Where(g => g.PluginId == Id && !string.IsNullOrEmpty(g.GameId)).ToList())
+            {
+                if (string.IsNullOrEmpty(game.InstallDirectory) || !Directory.Exists(game.InstallDirectory)) continue;
+                var play = game.GameActions?.Where(a => a.IsPlayAction).ToList();
+                if (play == null || play.Count != 1) continue;
+                var action = play[0];
+                if (action.Type != GameActionType.File || action.Path == null ||
+                    !action.Path.StartsWith(InstallDirPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+
+                var currentRel = action.Path.Substring(InstallDirPrefix.Length);
+                if (!picks.TryGetValue(game.GameId, out var recorded))
+                {
+                    // imported before picks were remembered: the {InstallDir} action is the plugin's own
+                    recorded = currentRel;
+                    updates[game.GameId] = currentRel;
+                }
+
+                if (!currentRel.Equals(recorded, StringComparison.OrdinalIgnoreCase)) continue; // the user chose another exe
+
+                GameScanResult r;
+                try { r = ExecutableScanner.ScanGameFolder(game.InstallDirectory, null, Options); }
+                catch (Exception e) { Logger.Warn(e, $"Re-check failed for {game.Name}"); continue; }
+                if (r.Status != ScanStatus.Ok || r.Chosen.RelativePath.Equals(recorded, StringComparison.OrdinalIgnoreCase)) continue;
+
+                var actions = game.GameActions.Where(a => !a.IsPlayAction).ToList();
+                actions.Insert(0, PlayAction(r));
+                game.GameActions = new System.Collections.ObjectModel.ObservableCollection<GameAction>(actions);
+                PlayniteApi.Database.Games.Update(game);
+                updates[game.GameId] = r.Chosen.RelativePath;
+                corrected.Add($"{game.Name}: {recorded} -> {r.Chosen.RelativePath}");
+                Logger.Info($"Corrected exe for {game.Name}: {recorded} -> {r.Chosen.RelativePath} [{r.Confidence}]");
+            }
+
+            RecordPicks(updates);
+            if (corrected.Count > 0)
+            {
+                PlayniteApi.Notifications.Add(new NotificationMessage("SmartFolderScanner_corrected",
+                    "Smart Folder Scanner corrected the executable for: " + string.Join("; ", corrected), NotificationType.Info));
+            }
         }
 
         private void MarkMissingGames(IEnumerable<Game> existing, HashSet<string> seen)
@@ -421,6 +591,7 @@ namespace SmartFolderScanner
         {
             var changed = new List<string>();
             var failed = new List<string>();
+            var redetected = new Dictionary<string, string>();
             PlayniteApi.Dialogs.ActivateGlobalProgress(p =>
             {
                 foreach (var g in games)
@@ -433,9 +604,11 @@ namespace SmartFolderScanner
                     actions.Insert(0, PlayAction(r));
                     g.GameActions = new System.Collections.ObjectModel.ObservableCollection<GameAction>(actions);
                     PlayniteApi.Database.Games.Update(g);
+                    if (g.PluginId == Id && !string.IsNullOrEmpty(g.GameId)) redetected[g.GameId] = r.Chosen.RelativePath;
                     changed.Add($"{g.Name} -> {r.Chosen.RelativePath} [{r.Confidence}]");
                 }
             }, new GlobalProgressOptions("Smart Folder Scanner: re-detecting executables...", false));
+            RecordPicks(redetected);
 
             var msg = changed.Count > 0 ? string.Join(Environment.NewLine, changed) : "Nothing changed.";
             if (failed.Count > 0) msg += Environment.NewLine + Environment.NewLine + "No executable found for: " + string.Join(", ", failed);

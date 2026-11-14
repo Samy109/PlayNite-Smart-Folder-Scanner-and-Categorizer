@@ -140,6 +140,9 @@ namespace SmartFolderScanner.Core
             public string Reason { get; }
         }
 
+        private static readonly Regex ToolWords = new Regex(
+            @"\b(editor|launcher|server|dedicated|config\w*|settings|setup|tools?|sdk|benchmark|updater|patcher|crash|uninstall\w*|installer|map maker|level editor|mod ?kit)\b", Opt);
+
         private static readonly Regex NoiseForName = new Regex(
             @"[-_ .]?(win(32|64)|x(64|86)|dx(9|1[0-2])|d3d(9|1[0-2])|vulkan|opengl|-?shipping|64bit|32bit|_fpb)(?![a-z])", Opt);
 
@@ -293,8 +296,11 @@ namespace SmartFolderScanner.Core
             var cleanStem = NoiseForName.Replace(stem, "");
             if (string.IsNullOrWhiteSpace(cleanStem)) cleanStem = stem;
             var simExe = NameTools.Similarity(gameName, cleanStem);
-            var simProduct = pe.ProductName.Length > 0 ? 0.9 * NameTools.Similarity(gameName, pe.ProductName) : 0;
-            var simDesc = pe.FileDescription.Length > 0 ? 0.85 * NameTools.Similarity(gameName, pe.FileDescription) : 0;
+            // "Blitzkrieg Map Editor" names the game but describes a tool: such version info only counts half
+            double VersionInfoSim(string text, double weight) =>
+                text.Length == 0 ? 0 : weight * (ToolWords.IsMatch(text) ? 0.5 : 1.0) * NameTools.Similarity(gameName, text);
+            var simProduct = VersionInfoSim(pe.ProductName, 0.9);
+            var simDesc = VersionInfoSim(pe.FileDescription, 0.85);
             var sim = Math.Max(simExe, Math.Max(simProduct, simDesc));
             var simSource = sim == simExe ? "file name" : sim == simProduct ? "product name" : "description";
             c.Add(sim * 100, $"name match {sim:0.00} ({simSource})");
