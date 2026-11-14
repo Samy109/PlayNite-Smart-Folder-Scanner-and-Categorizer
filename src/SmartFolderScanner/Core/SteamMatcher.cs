@@ -131,7 +131,8 @@ namespace SmartFolderScanner.Core
         private static string Strip(string normalized)
         {
             // Edition suffixes that commonly differ between a folder name and the store name
-            return Regex.Replace(normalized, "(complete|definitive|goty|gameoftheyear|enhanced|remastered|deluxe|ultimate|anniversary)?edition$|remastered$", "");
+            // "Blitzkrieg" is sold on Steam as "Blitzkrieg Anthology" (the game plus its expansions)
+            return Regex.Replace(normalized, "(complete|definitive|goty|gameoftheyear|enhanced|remastered|deluxe|ultimate|anniversary)?edition$|remastered$|(complete)?(anthology|collection)$", "");
         }
     }
 }

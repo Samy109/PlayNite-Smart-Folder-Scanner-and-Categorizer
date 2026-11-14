@@ -333,7 +333,7 @@ namespace SmartFolderScanner
         // ------------------------------------------------------------------ Steam retries
 
         /// <summary>Bump when Steam matching or genre lookup improves, so earlier misses are retried once.</summary>
-        private const int SteamMatcherVersion = 2;
+        private const int SteamMatcherVersion = 3;
 
         private string SteamStatePath => Path.Combine(GetPluginUserDataPath(), "steam.json");
 
