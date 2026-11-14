@@ -131,6 +131,9 @@ namespace SmartFolderScanner
 
                 Task.Run(() =>
                 {
+                    try { ApplyGenreCategories(); }
+                    catch (Exception e) { Logger.Error(e, "Applying genre categories failed"); }
+
                     try { CorrectEarlierPicks(); }
                     catch (Exception e) { Logger.Error(e, "Re-checking earlier picks failed"); }
                 });
@@ -281,6 +284,47 @@ namespace SmartFolderScanner
             }
 
             p.Text = $"Importing games: {total} of {total}  (100%){Environment.NewLine}Done.";
+        }
+
+        /// <summary>
+        /// One-time pass (repeated only when the option is switched on again): gives every game from this plugin a
+        /// category for each of its genres. New imports get them directly in BuildMetadata.
+        /// </summary>
+        public void ApplyGenreCategories()
+        {
+            if (!Settings.AddGenresAsCategories || Settings.GenreCategoriesApplied) return;
+
+            var updated = 0;
+            var games = PlayniteApi.Database.Games.Where(g => g.PluginId == Id && g.GenreIds != null && g.GenreIds.Count > 0).ToList();
+            using (PlayniteApi.Database.BufferedUpdate())
+            {
+                foreach (var game in games)
+                {
+                    var ids = game.CategoryIds ?? new List<Guid>();
+                    var changed = false;
+                    foreach (var genre in game.Genres ?? new List<Genre>())
+                    {
+                        if (string.IsNullOrWhiteSpace(genre?.Name)) continue;
+                        var category = PlayniteApi.Database.Categories.Add(genre.Name); // returns the existing one when present
+                        if (!ids.Contains(category.Id))
+                        {
+                            ids.Add(category.Id);
+                            changed = true;
+                        }
+                    }
+
+                    if (changed)
+                    {
+                        game.CategoryIds = ids;
+                        PlayniteApi.Database.Games.Update(game);
+                        updated++;
+                    }
+                }
+            }
+
+            Settings.GenreCategoriesApplied = true;
+            SavePluginSettings(Settings);
+            Logger.Info($"Added genre categories to {updated} game(s)");
         }
 
         // ------------------------------------------------------------------ remembered picks

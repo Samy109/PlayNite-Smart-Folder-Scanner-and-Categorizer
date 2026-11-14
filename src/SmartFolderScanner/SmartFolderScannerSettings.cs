@@ -36,6 +36,9 @@ namespace SmartFolderScanner
         public bool UseSteamName { get => useSteamName; set => SetValue(ref useSteamName, value); }
 
         public bool AddGenresAsCategories { get => addGenresAsCategories; set => SetValue(ref addGenresAsCategories, value); }
+
+        /// <summary>Set once genres have been copied to categories for games imported before the option was on.</summary>
+        public bool GenreCategoriesApplied { get; set; }
         public bool IconFromExe { get => iconFromExe; set => SetValue(ref iconFromExe, value); }
         public bool MarkMissingUninstalled { get => markMissingUninstalled; set => SetValue(ref markMissingUninstalled, value); }
         /// <summary>Import new game folders every time Playnite starts.</summary>
@@ -94,7 +97,14 @@ namespace SmartFolderScanner
 
         public void CancelEdit() => Settings = editingClone;
 
-        public void EndEdit() => plugin.SavePluginSettings(Settings);
+        public void EndEdit()
+        {
+            // switching "Add Steam genres as categories" on applies it to games that are already in the library
+            var turnedOn = Settings.AddGenresAsCategories && (editingClone == null || !editingClone.AddGenresAsCategories);
+            if (turnedOn) Settings.GenreCategoriesApplied = false;
+            plugin.SavePluginSettings(Settings);
+            if (turnedOn) System.Threading.Tasks.Task.Run(() => plugin.ApplyGenreCategories());
+        }
 
         public bool VerifySettings(out List<string> errors)
         {
