@@ -17,6 +17,7 @@ namespace SmartFolderScanner
         private bool addGenresAsCategories;
         private bool iconFromExe = true;
         private bool markMissingUninstalled = true;
+        private bool autoImportOnStartup = true;
         private int maxScanDepth = 6;
 
         /// <summary>Library roots. Every immediate sub-folder of a root is one game.</summary>
@@ -37,6 +38,9 @@ namespace SmartFolderScanner
         public bool AddGenresAsCategories { get => addGenresAsCategories; set => SetValue(ref addGenresAsCategories, value); }
         public bool IconFromExe { get => iconFromExe; set => SetValue(ref iconFromExe, value); }
         public bool MarkMissingUninstalled { get => markMissingUninstalled; set => SetValue(ref markMissingUninstalled, value); }
+        /// <summary>Import new game folders every time Playnite starts.</summary>
+        public bool AutoImportOnStartup { get => autoImportOnStartup; set => SetValue(ref autoImportOnStartup, value); }
+
         public int MaxScanDepth { get => maxScanDepth; set => SetValue(ref maxScanDepth, value); }
 
         [DontSerialize]

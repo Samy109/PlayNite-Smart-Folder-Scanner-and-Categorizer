@@ -18,6 +18,7 @@
             <TextBlock Text="Sub-folder names to ignore (comma-separated):" Margin="0,0,0,4" />
             <TextBox Text="{Binding Settings.IgnoredFolders}" Margin="0,0,0,12" />
 
+            <CheckBox Content="Import new games automatically every time Playnite starts" IsChecked="{Binding Settings.AutoImportOnStartup}" Margin="0,0,0,6" />
             <CheckBox Content="Download Steam artwork (cover, background)" IsChecked="{Binding Settings.DownloadSteamArtwork}" Margin="0,0,0,6" />
             <CheckBox Content="Import Steam metadata (description, genres, developer, publisher, release date)" IsChecked="{Binding Settings.ImportSteamMetadata}" Margin="0,0,0,6" />
             <CheckBox Content="Add Steam genres as categories" IsChecked="{Binding Settings.AddGenresAsCategories}" Margin="0,0,0,6" />
