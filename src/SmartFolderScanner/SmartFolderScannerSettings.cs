@@ -9,12 +9,12 @@ namespace SmartFolderScanner
     public class SmartFolderScannerSettings : ObservableObject
     {
         private List<string> scanFolders = new List<string>();
-        private string categories = "Local Games";
+        private string categories = "";
         private string ignoredFolders = "";
         private bool downloadSteamArtwork = true;
         private bool importSteamMetadata = true;
         private bool useSteamName;
-        private bool addGenresAsCategories;
+        private bool addGenresAsCategories = true;
         private bool iconFromExe = true;
         private bool markMissingUninstalled = true;
         private bool autoImportOnStartup = true;
