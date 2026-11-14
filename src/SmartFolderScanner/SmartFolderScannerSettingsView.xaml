@@ -28,6 +28,7 @@
             </StackPanel>
             <CheckBox Content="Rename game to its Steam store name when matched (off = keep the folder name)" IsChecked="{Binding Settings.UseSteamName}" Margin="0,0,0,6" />
             <CheckBox Content="Use the game executable's own icon (falls back to the Steam icon)" IsChecked="{Binding Settings.IconFromExe}" Margin="0,0,0,6" />
+            <CheckBox Content="Unblock game files (stops Windows asking &quot;Do you want to run this file?&quot;)" IsChecked="{Binding Settings.UnblockFiles}" Margin="0,0,0,6" />
             <CheckBox Content="Mark games as uninstalled when their folder disappears" IsChecked="{Binding Settings.MarkMissingUninstalled}" Margin="0,0,0,12" />
 
             <StackPanel Orientation="Horizontal">

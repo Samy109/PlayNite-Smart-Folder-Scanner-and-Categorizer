@@ -140,6 +140,9 @@ namespace SmartFolderScanner
 
                 Task.Run(() =>
                 {
+                    try { UnblockLibrary(); }
+                    catch (Exception e) { Logger.Error(e, "Unblocking game files failed"); }
+
                     try { CorrectEarlierPicks(); }
                     catch (Exception e) { Logger.Error(e, "Re-checking earlier picks failed"); }
 
@@ -270,6 +273,13 @@ namespace SmartFolderScanner
                     if (result.Confidence == Confidence.Low)
                     {
                         summary.LowConfidence.Add($"{result.Name} -> {result.Chosen.RelativePath}");
+                    }
+
+                    if (Settings.UnblockFiles)
+                    {
+                        Stage(0, "Unblocking files (removing Windows' downloaded-file warning)...");
+                        var ub = Unblocker.UnblockFolder(folder);
+                        if (ub.Unblocked > 0 || ub.Failed > 0) Logger.Info($"{result.Name}: unblocked {ub.Unblocked} of {ub.FilesChecked} files ({ub.Failed} failed)");
                     }
 
                     Stage(1, "Looking up artwork and details (Steam, then IGDB)...");
@@ -744,6 +754,38 @@ namespace SmartFolderScanner
             }
 
             return changed;
+        }
+
+        /// <summary>
+        /// Background pass on startup: games that were re-downloaded or patched can be blocked again, so every
+        /// installed game folder from this plugin is unblocked (cheap when there is nothing to do).
+        /// </summary>
+        private void UnblockLibrary()
+        {
+            if (!Settings.UnblockFiles) return;
+            var unblockedGames = new List<string>();
+            var total = 0;
+            foreach (var game in PlayniteApi.Database.Games.Where(g => g.PluginId == Id && g.IsInstalled && !string.IsNullOrEmpty(g.InstallDirectory)).ToList())
+            {
+                var r = Unblocker.UnblockFolder(game.InstallDirectory);
+                if (r.Unblocked > 0)
+                {
+                    total += r.Unblocked;
+                    unblockedGames.Add($"{game.Name} ({r.Unblocked})");
+                    Logger.Info($"Unblocked {r.Unblocked} of {r.FilesChecked} files in {game.Name} ({r.Failed} failed)");
+                }
+                else if (r.Failed > 0)
+                {
+                    Logger.Warn($"Could not unblock {r.Failed} file(s) in {game.Name}");
+                }
+            }
+
+            if (unblockedGames.Count > 0)
+            {
+                PlayniteApi.Notifications.Add(new NotificationMessage("SmartFolderScanner_unblocked",
+                    $"Smart Folder Scanner unblocked {total} downloaded file(s) so Windows won't ask before running: {string.Join(", ", unblockedGames)}",
+                    NotificationType.Info));
+            }
         }
 
         // ------------------------------------------------------------------ remembered picks
