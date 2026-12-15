@@ -220,6 +220,7 @@ namespace SmartFolderScanner
             finally
             {
                 RecordPicks(newPicks);
+                if (summary.Added > 0) SaveAutoCategories();
             }
         }
 
@@ -304,7 +305,6 @@ namespace SmartFolderScanner
             }
 
             p.Text = $"Importing games: {total} of {total}  (100%){Environment.NewLine}Done.";
-            SaveAutoCategories();
         }
 
         // ------------------------------------------------------------------ descriptive categories

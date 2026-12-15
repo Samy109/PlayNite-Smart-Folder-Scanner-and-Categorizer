@@ -8,7 +8,7 @@
             <DockPanel Margin="0,0,0,12">
                 <Button DockPanel.Dock="Right" Content="Add folder..." Margin="8,0,0,0" VerticalAlignment="Top"
                         Command="{Binding AddFolderCommand}" />
-                <TextBox Text="{Binding Settings.ScanFoldersText, UpdateSourceTrigger=PropertyChanged}"
+                <TextBox Text="{Binding Settings.ScanFoldersText}"
                          AcceptsReturn="True" MinHeight="70" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" />
             </DockPanel>
 
