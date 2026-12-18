@@ -70,11 +70,6 @@ cd rust
 cargo test --lib
 ```
 
-The Rust engine replaced an earlier all-C# implementation. To prove the port behaves the same, the original C# was run
-beside the Rust on identical inputs: 1,512 folder names, 306 name pairs, 140 Steam result lists, 120 category lists, and
-70 game folders (including real 32- and 64-bit, GUI and console Windows executables). Every score and reason is
-identical (`rust/examples/diff.rs`).
-
 ## Notes
 
 - Windows only. The unblocking step and executable reading are Windows features, and Playnite is where this runs.
