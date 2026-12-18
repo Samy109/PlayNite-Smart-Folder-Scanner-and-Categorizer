@@ -37,6 +37,12 @@ namespace SmartFolderScanner
             Properties = new LibraryPluginProperties { HasSettings = true };
         }
 
+        /// <summary>The Rust engine is one long-lived process for the whole Playnite session; end it with Playnite.</summary>
+        public override void OnApplicationStopped(OnApplicationStoppedEventArgs args)
+        {
+            RustEngine.Shutdown();
+        }
+
         public override ISettings GetSettings(bool firstRunSettings) => SettingsVm;
 
         public override UserControl GetSettingsView(bool firstRunView) => new SmartFolderScannerSettingsView { DataContext = SettingsVm };

@@ -24,9 +24,26 @@ Right-click a game > Smart Folder Scanner gives you:
 
 ## Build
 
+The engine (exe scoring, name cleaning, Steam matching, categories, unblocking) is Rust, in `rust/`. Playnite only loads
+.NET extensions, so `src/SmartFolderScanner` is a thin C# shim: it keeps the Playnite side (settings, menus, library
+import, database writes) and starts `smart-folder-scanner.exe serve`, a long-lived process it talks JSON to.
+
 ```
 dotnet build src/SmartFolderScanner -c Release
 %LOCALAPPDATA%\Playnite\Toolbox.exe pack src\SmartFolderScanner\bin\Release dist
 ```
 
-Targets .NET Framework 4.6.2 with PlayniteSDK 6.18. Everything in `src/SmartFolderScanner/Core` is plain C# with no Playnite dependency.
+The `dotnet build` runs `cargo build --release` for you and copies `smart-folder-scanner.exe` next to the extension.
+Targets .NET Framework 4.6.2 with PlayniteSDK 6.18 and a stable Rust toolchain.
+
+### Checked against the C# it replaced
+
+The original C# core was run beside the Rust engine on the same inputs: 1,512 folder names, 306 name pairs, 140 Steam
+result lists, 120 category lists, and 70 fake game folders (including real Windows executables, 32- and 64-bit,
+console and GUI), comparing every score and reason. The outputs are identical (`rust/examples/diff.rs`).
+
+### Standalone app and command line
+
+`rust/` also builds the same engine as a standalone egui app (run `smart-folder-scanner.exe` with no arguments) and a JSON
+command line (`scan`, `scan-folder`, `folders`, `clean-name`, `steam`, `steam-app`, `categories`, `unblock`, `download`;
+see `rust/src/cli.rs`). Tests: `cargo test --lib` in `rust/`.

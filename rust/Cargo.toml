@@ -1,0 +1,32 @@
+[package]
+name = "smart-folder-scanner"
+version = "1.0.0"
+edition = "2021"
+description = "Finds the one real executable in each game folder, matches it to Steam and tidies names, artwork and categories."
+license = "MIT"
+
+[lib]
+name = "smart_folder_scanner"
+path = "src/lib.rs"
+
+[[bin]]
+name = "smart-folder-scanner"
+path = "src/main.rs"
+
+[dependencies]
+fancy-regex = "0.14"
+unicode-normalization = "0.1"
+pelite = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "2", features = ["json"] }
+percent-encoding = "2"
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+rfd = "0.15"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
