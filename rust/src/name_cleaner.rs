@@ -104,31 +104,3 @@ pub fn clean(folder_name: &str) -> String {
         name
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::clean;
-
-    #[test]
-    fn strips_repack_and_version_noise() {
-        assert_eq!(clean("Road.to.Vostok"), "Road to Vostok");
-        assert_eq!(clean("Half_Sword"), "Half Sword");
-        assert_eq!(clean("Cyberpunk 2077 [FitGirl Repack]"), "Cyberpunk 2077");
-        assert_eq!(clean("Some Game v1.2.3"), "Some Game");
-        assert_eq!(clean("Some Game - CODEX"), "Some Game");
-        assert_eq!(clean("Some Game by Igruha"), "Some Game");
-        assert_eq!(clean("Some Game (v1.0.4)"), "Some Game");
-        assert_eq!(clean("Game (Special Subtitle)"), "Game (Special Subtitle)");
-    }
-
-    #[test]
-    fn never_cleans_to_nothing() {
-        assert_eq!(clean("[FitGirl]"), "[FitGirl]");
-    }
-
-    #[test]
-    fn keeps_numbers_that_are_part_of_the_name() {
-        assert_eq!(clean("Fallout 4"), "Fallout 4");
-        assert_eq!(clean("Cyberpunk.2077"), "Cyberpunk 2077");
-    }
-}

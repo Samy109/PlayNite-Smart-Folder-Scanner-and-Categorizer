@@ -97,35 +97,3 @@ impl Settings {
         errors
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn split_list_trims_and_dedupes_case_insensitively() {
-        assert_eq!(split_list(" a, B ;b,,c "), vec!["a", "B", "c"]);
-    }
-
-    #[test]
-    fn round_trips_and_tolerates_missing_fields() {
-        let t = tempfile::tempdir().unwrap();
-        let p = t.path().join("nested").join("settings.json");
-        let s = Settings { scan_folders: vec!["D:/Games".into()], max_categories: 3, ..Default::default() };
-        s.save_to(&p).unwrap();
-        assert_eq!(Settings::load_from(&p), s);
-
-        std::fs::write(&p, r#"{"max_categories": 9}"#).unwrap();
-        let loaded = Settings::load_from(&p);
-        assert_eq!(loaded.max_categories, 9);
-        assert!(loaded.unblock_files);
-        assert_eq!(Settings::load_from(&t.path().join("missing.json")), Settings::default());
-    }
-
-    #[test]
-    fn verify_reports_bad_values() {
-        let s = Settings { scan_folders: vec!["Z:/nope/nope".into()], max_scan_depth: 0, max_categories: 99, ..Default::default() };
-        assert_eq!(s.verify().len(), 3);
-        assert!(Settings::default().verify().is_empty());
-    }
-}

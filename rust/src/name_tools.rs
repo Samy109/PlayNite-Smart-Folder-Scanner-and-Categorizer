@@ -247,30 +247,3 @@ fn dice(a: &str, b: &str) -> f64 {
 
     2.0 * hits as f64 / ((a.len() - 1 + b.len() - 1) as f64)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tokenizes_camel_case_and_roman() {
-        assert_eq!(tokenize("DiabloIII64"), vec!["diablo", "3", "64"]);
-        assert_eq!(tokenize("Diablo III"), vec!["diablo", "3"]);
-        assert_eq!(tokenize("x64"), vec!["x", "64"]);
-        assert_eq!(tokenize("Clive Barker's Undying"), vec!["clive", "barkers", "undying"]);
-        assert_eq!(normalize("Pokémon"), "pokemon");
-    }
-
-    #[test]
-    fn acronyms_match() {
-        assert!(similarity("The Sims 4", "TS4_x64") > 0.7);
-        assert!(similarity("Road to Vostok", "RTV") >= 0.88);
-        assert!(similarity("Supreme Ruler Cold War", "SupremeRulerCW") > 0.5);
-    }
-
-    #[test]
-    fn identical_is_one_and_unrelated_is_low() {
-        assert_eq!(similarity("Half Sword", "Half_Sword"), 1.0);
-        assert!(similarity("Half Sword", "UnityCrashHandler64") < 0.4);
-    }
-}

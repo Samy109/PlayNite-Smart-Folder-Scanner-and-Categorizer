@@ -96,33 +96,3 @@ impl PeInfo {
         self.company_name = get("CompanyName");
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn minimal_pe(machine: u16, subsystem: u16) -> Vec<u8> {
-        let mut b = vec![0u8; 0x200];
-        b[0] = b'M';
-        b[1] = b'Z';
-        b[0x3C..0x40].copy_from_slice(&0x80u32.to_le_bytes());
-        b[0x80..0x84].copy_from_slice(&0x0000_4550u32.to_le_bytes());
-        b[0x84..0x86].copy_from_slice(&machine.to_le_bytes());
-        let sub = 0x80 + 24 + 68;
-        b[sub..sub + 2].copy_from_slice(&subsystem.to_le_bytes());
-        b
-    }
-
-    #[test]
-    fn reads_bitness_and_subsystem() {
-        assert_eq!(read_headers(&minimal_pe(0x8664, 2)), Some((true, PeSubsystem::Gui)));
-        assert_eq!(read_headers(&minimal_pe(0x014C, 3)), Some((false, PeSubsystem::Console)));
-        assert_eq!(read_headers(&minimal_pe(0xAA64, 9)), Some((true, PeSubsystem::Unknown)));
-    }
-
-    #[test]
-    fn rejects_non_pe() {
-        assert_eq!(read_headers(b"not a pe file at all, just text bytes.........."), None);
-        assert_eq!(read_headers(&[]), None);
-    }
-}

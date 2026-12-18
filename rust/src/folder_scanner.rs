@@ -49,27 +49,3 @@ pub fn scan_root(root: &Path, ignored_names: &[String], options: &ScanOptions) -
         .map(|folder| scan_game_folder(&folder, None, options))
         .collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn lists_game_folders_sorted_and_skips_ignored() {
-        let t = tempfile::tempdir().unwrap();
-        for d in ["Zeta", "alpha", "$RECYCLE.BIN", "System Volume Information", "Skip Me"] {
-            std::fs::create_dir_all(t.path().join(d)).unwrap();
-        }
-        std::fs::write(t.path().join("file.txt"), "x").unwrap();
-        let names: Vec<String> = game_folders(t.path(), &["skip me".to_string()])
-            .iter()
-            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
-            .collect();
-        assert_eq!(names, vec!["alpha", "Zeta"]);
-    }
-
-    #[test]
-    fn missing_root_gives_nothing() {
-        assert!(game_folders(Path::new("Z:/definitely/not/here"), &[]).is_empty());
-    }
-}

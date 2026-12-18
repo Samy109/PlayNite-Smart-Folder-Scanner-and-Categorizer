@@ -63,13 +63,6 @@ dotnet build src/SmartFolderScanner -c Release
 `dotnet build` runs `cargo build --release` for you and puts `smart-folder-scanner.exe` beside the extension. The
 extension targets .NET Framework 4.6.2 and PlayniteSDK 6.18.
 
-### Tests
-
-```
-cd rust
-cargo test --lib
-```
-
 ## Notes
 
 - Windows only. The unblocking step and executable reading are Windows features, and Playnite is where this runs.

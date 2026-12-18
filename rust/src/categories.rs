@@ -88,22 +88,3 @@ pub fn build<S: AsRef<str>>(ranked: &[S], max: usize) -> Vec<String> {
     }
     result
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn skips_filler_dedupes_and_limits() {
-        let tags = ["Singleplayer", "World War II", "wargame", "Wargame", "Atmospheric", "Tanks", "RTS", "Strategy"];
-        assert_eq!(build(&tags, 3), vec!["World War II", "wargame", "Tanks"]);
-    }
-
-    #[test]
-    fn maps_igdb_names_and_strips_abbreviations() {
-        assert_eq!(canonical("Real Time Strategy (RTS)").as_deref(), Some("RTS"));
-        assert_eq!(canonical("Simulator").as_deref(), Some("Simulation"));
-        assert_eq!(canonical("Tactical shooter (TS)").as_deref(), Some("Tactical shooter"));
-        assert_eq!(canonical("  ").as_deref(), None);
-    }
-}

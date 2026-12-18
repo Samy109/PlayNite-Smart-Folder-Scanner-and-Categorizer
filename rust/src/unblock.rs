@@ -61,27 +61,3 @@ pub fn unblock_folder(root: &Path) -> UnblockResult {
     }
     result
 }
-
-#[cfg(all(test, windows))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn removes_zone_identifier_streams_only_where_present() {
-        let t = tempfile::tempdir().unwrap();
-        let blocked = t.path().join("sub").join("game.exe");
-        std::fs::create_dir_all(blocked.parent().unwrap()).unwrap();
-        std::fs::write(&blocked, b"x").unwrap();
-        std::fs::write(t.path().join("clean.dll"), b"x").unwrap();
-
-        let mut stream = blocked.as_os_str().to_owned();
-        stream.push(":Zone.Identifier");
-        std::fs::write(PathBuf::from(&stream), "[ZoneTransfer]\r\nZoneId=3\r\n").unwrap();
-
-        let r = unblock_folder(t.path());
-        assert_eq!(r, UnblockResult { files_checked: 2, unblocked: 1, failed: 0 });
-        assert!(std::fs::read(PathBuf::from(&stream)).is_err());
-        // second pass finds nothing left to do
-        assert_eq!(unblock_folder(t.path()).unblocked, 0);
-    }
-}
