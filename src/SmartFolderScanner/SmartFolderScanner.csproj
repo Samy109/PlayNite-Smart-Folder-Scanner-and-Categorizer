@@ -27,10 +27,10 @@
   </ItemGroup>
 
   <!-- The scanning/matching engine is Rust. Playnite only loads .NET extensions, so this assembly is a thin shim
-       that starts smart-folder-scanner.exe (built from ../../rust) and talks JSON to it. -->
+       that loads smart_folder_scanner.dll (built from ../../rust) and calls it with JSON. -->
   <PropertyGroup>
     <RustManifest>$(MSBuildThisFileDirectory)..\..\rust\Cargo.toml</RustManifest>
-    <RustExe>$(MSBuildThisFileDirectory)..\..\rust\target\release\smart-folder-scanner.exe</RustExe>
+    <RustDll>$(MSBuildThisFileDirectory)..\..\rust\target\release\smart_folder_scanner.dll</RustDll>
   </PropertyGroup>
 
   <Target Name="BuildRustEngine" BeforeTargets="BeforeBuild">
@@ -38,8 +38,8 @@
   </Target>
 
   <Target Name="CopyRustEngine" AfterTargets="Build">
-    <Error Condition="!Exists('$(RustExe)')" Text="smart-folder-scanner.exe was not built: $(RustExe)" />
-    <Copy SourceFiles="$(RustExe)" DestinationFolder="$(OutDir)" />
+    <Error Condition="!Exists('$(RustDll)')" Text="smart_folder_scanner.dll was not built: $(RustDll)" />
+    <Copy SourceFiles="$(RustDll)" DestinationFolder="$(OutDir)" />
   </Target>
 
   <ItemGroup>

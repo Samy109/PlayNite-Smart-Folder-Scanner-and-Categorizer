@@ -1,8 +1,9 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
+using System.ComponentModel;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Text;
@@ -10,22 +11,29 @@ using System.Text;
 namespace SmartFolderScanner.Core
 {
     /// <summary>
-    /// The only bridge to the Rust engine (smart-folder-scanner.exe, shipped next to this assembly).
+    /// The only bridge to the Rust engine (smart_folder_scanner.dll, shipped next to this assembly).
     /// Playnite can only load .NET extensions, so everything that decides anything (exe scoring, name cleaning,
-    /// Steam matching, categories, unblocking) lives in Rust; this class just talks to one long-lived
-    /// <c>smart-folder-scanner serve</c> process: one JSON array of CLI arguments in per line, one JSON document out.
+    /// Steam matching, categories, unblocking) lives in Rust; this class loads that library and calls its one
+    /// function: a JSON array of command arguments in, one JSON document out. No separate program is started.
     /// </summary>
     internal static class RustEngine
     {
         public const int ProtocolVersion = 1;
-        private static readonly TimeSpan RequestTimeout = TimeSpan.FromMinutes(3);
+        private const string Library = "smart_folder_scanner.dll";
         private static readonly object Gate = new object();
-        private static Process process;
-        private static StreamWriter input;
-        private static StreamReader output;
+        private static bool loaded;
 
-        public static string ExePath =>
-            Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location) ?? ".", "smart-folder-scanner.exe");
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr LoadLibraryW(string path);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+        private static extern IntPtr sfs_call(byte[] request);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+        private static extern void sfs_free(IntPtr answer);
+
+        public static string LibraryPath =>
+            Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location) ?? ".", Library);
 
         /// <summary>Runs one command and parses its JSON answer. Throws if the engine reports an error.</summary>
         public static T Call<T>(params string[] args) where T : class, IEngineReply
@@ -41,81 +49,42 @@ namespace SmartFolderScanner.Core
 
         public static string CallRaw(params string[] args)
         {
-            var request = JsonArray(args);
+            var request = Encoding.UTF8.GetBytes(JsonArray(args) + "\0");
             lock (Gate)
             {
-                // one retry: the engine may have been killed (or crashed) since the last call
-                for (var attempt = 0; ; attempt++)
+                EnsureLoaded();
+                var answer = sfs_call(request);
+                if (answer == IntPtr.Zero) throw new InvalidOperationException("The Smart Folder Scanner engine returned nothing.");
+                try
                 {
-                    try
-                    {
-                        EnsureStarted();
-                        input.WriteLine(request);
-                        input.Flush();
-                        var read = output.ReadLineAsync();
-                        if (!read.Wait(RequestTimeout))
-                        {
-                            Stop();
-                            throw new TimeoutException("The Smart Folder Scanner engine did not answer in time.");
-                        }
-
-                        if (read.Result == null) throw new IOException("The Smart Folder Scanner engine closed unexpectedly.");
-                        return read.Result;
-                    }
-                    catch (Exception e) when (attempt == 0 && !(e is TimeoutException))
-                    {
-                        Stop();
-                    }
+                    var length = 0;
+                    while (Marshal.ReadByte(answer, length) != 0) length++;
+                    var bytes = new byte[length];
+                    Marshal.Copy(answer, bytes, 0, length);
+                    return Encoding.UTF8.GetString(bytes);
+                }
+                finally
+                {
+                    sfs_free(answer);
                 }
             }
         }
 
-        public static void Shutdown()
+        /// <summary>Loaded by full path first, so it is found beside the extension rather than in Playnite's own folder.</summary>
+        private static void EnsureLoaded()
         {
-            lock (Gate) Stop();
-        }
-
-        private static void EnsureStarted()
-        {
-            if (process != null && !process.HasExited) return;
-            Stop();
-            if (!File.Exists(ExePath))
+            if (loaded) return;
+            if (!File.Exists(LibraryPath))
             {
-                throw new FileNotFoundException("smart-folder-scanner.exe is missing next to the extension.", ExePath);
+                throw new FileNotFoundException(Library + " is missing next to the extension.", LibraryPath);
             }
 
-            var psi = new ProcessStartInfo(ExePath, "serve")
+            if (LoadLibraryW(LibraryPath) == IntPtr.Zero)
             {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardInput = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                StandardOutputEncoding = new UTF8Encoding(false),
-                WorkingDirectory = Path.GetDirectoryName(ExePath) ?? "."
-            };
-            process = Process.Start(psi);
-            process.ErrorDataReceived += (s, e) => { }; // never let stderr fill up and block the engine
-            process.BeginErrorReadLine();
-            input = new StreamWriter(process.StandardInput.BaseStream, new UTF8Encoding(false)) { AutoFlush = false, NewLine = "\n" };
-            output = process.StandardOutput;
-        }
-
-        private static void Stop()
-        {
-            try { input?.Dispose(); } catch (Exception) { }
-            try
-            {
-                if (process != null && !process.HasExited) process.Kill();
-            }
-            catch (Exception)
-            {
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not load " + LibraryPath);
             }
 
-            try { process?.Dispose(); } catch (Exception) { }
-            process = null;
-            input = null;
-            output = null;
+            loaded = true;
         }
 
         private static string JsonArray(string[] args)

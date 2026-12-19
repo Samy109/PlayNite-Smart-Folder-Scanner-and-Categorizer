@@ -43,13 +43,8 @@ Right-click a game, then Smart Folder Scanner: **Re-detect executable** and **Re
 
 The engine is written in **Rust** (`rust/`): executable scoring, name cleaning, Steam search and matching, category
 building and unblocking. Playnite only loads .NET extensions, so `src/SmartFolderScanner` is a thin **C# shim** that keeps
-the Playnite side (settings, menus, library import, database writes) and starts `smart-folder-scanner.exe serve`, one
-long-lived process it talks JSON to. The engine also builds as:
-
-- a **standalone app** (run `smart-folder-scanner.exe` with no arguments) to preview a scan, look games up on Steam and
-  unblock folders, and
-- a **JSON command line** (`scan`, `scan-folder`, `folders`, `clean-name`, `steam`, `steam-app`, `categories`,
-  `unblock`, `download`; see `rust/src/cli.rs`).
+the Playnite side (settings, menus, library import, database writes) and loads the engine as `smart_folder_scanner.dll`,
+calling it in-process with JSON. There is no separate program: the extension is two DLLs.
 
 ### Build
 
@@ -60,7 +55,7 @@ dotnet build src/SmartFolderScanner -c Release
 %LOCALAPPDATA%\Playnite\Toolbox.exe pack src\SmartFolderScanner\bin\Release dist
 ```
 
-`dotnet build` runs `cargo build --release` for you and puts `smart-folder-scanner.exe` beside the extension. The
+`dotnet build` runs `cargo build --release` for you and puts `smart_folder_scanner.dll` beside the extension. The
 extension targets .NET Framework 4.6.2 and PlayniteSDK 6.18.
 
 ## Notes

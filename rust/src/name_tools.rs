@@ -247,3 +247,14 @@ fn dice(a: &str, b: &str) -> f64 {
 
     2.0 * hits as f64 / ((a.len() - 1 + b.len() - 1) as f64)
 }
+
+/// Splits a comma- or semicolon-separated list, dropping blanks and case-insensitive repeats.
+pub fn split_list(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for s in text.split([',', ';']).map(str::trim).filter(|s| !s.is_empty()) {
+        if !out.iter().any(|o| o.eq_ignore_ascii_case(s)) {
+            out.push(s.to_string());
+        }
+    }
+    out
+}

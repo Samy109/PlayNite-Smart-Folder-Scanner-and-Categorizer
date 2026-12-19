@@ -1,25 +1,22 @@
-//! JSON command line used by the Playnite extension (and handy for scripts).
-//!
-//! Every command prints exactly one JSON document to stdout and exits 0, or prints `{"error": "..."}` and exits 1.
+//! The commands the Playnite extension sends the engine, as JSON arrays of arguments (see [`handle`]).
 //! The document shapes are the serde forms of the library types; `PROTOCOL_VERSION` is bumped on breaking changes.
 //!
 //! ```text
-//! smart-folder-scanner version
-//! smart-folder-scanner scan --root <dir> [--ignore a,b] [--max-depth N]
-//! smart-folder-scanner folders --root <dir> [--ignore a,b]
-//! smart-folder-scanner scan-folder --folder <dir> [--name <game name>] [--max-depth N]
-//! smart-folder-scanner clean-name --text <folder name>
-//! smart-folder-scanner steam --name <game name>
-//! smart-folder-scanner steam-app --id <app id>
-//! smart-folder-scanner categories [--max N] --tags "Tag One|Tag Two|..."
-//! smart-folder-scanner unblock --folder <dir>
-//! smart-folder-scanner download --url <url> --out <file>
-//! smart-folder-scanner serve        (stdin: one JSON array of the arguments above per line; stdout: one document per line)
+//! version
+//! scan --root <dir> [--ignore a,b] [--max-depth N]
+//! folders --root <dir> [--ignore a,b]
+//! scan-folder --folder <dir> [--name <game name>] [--max-depth N]
+//! clean-name --text <folder name>
+//! steam --name <game name>
+//! steam-app --id <app id>
+//! categories [--max N] --tags "Tag One|Tag Two|..."
+//! unblock --folder <dir>
+//! download --url <url> --out <file>
 //! ```
 
 use crate::exe_scanner::{scan_game_folder, ScanOptions};
 use crate::folder_scanner::{game_folders, scan_root};
-use crate::settings::split_list;
+use crate::name_tools::split_list;
 use crate::steam_store::SteamStore;
 use crate::{categories, name_cleaner, unblock};
 use serde_json::{json, Value};
@@ -131,46 +128,12 @@ pub fn run(args: &[String]) -> Result<Value, String> {
     }
 }
 
-/// Long-lived mode for the Playnite extension: reads one JSON array of CLI arguments per line from `input`
-/// (`["scan-folder","--folder","D:\\Games\\X"]`) and writes one JSON document per line to `out`, in order.
-/// A bad request gets an `{"error": ...}` line; the loop only ends when `input` does.
-pub fn serve(input: impl std::io::BufRead, mut out: impl std::io::Write) -> std::io::Result<()> {
-    for line in input.lines() {
-        let line = line?;
-        if line.trim().is_empty() {
-            continue;
-        }
-        let response = match serde_json::from_str::<Vec<String>>(&line) {
-            Ok(args) if args.first().map(String::as_str) == Some("serve") => {
-                json!({ "error": "'serve' cannot be nested" })
-            }
-            Ok(args) => run(&args).unwrap_or_else(|e| json!({ "error": e })),
-            Err(e) => json!({ "error": format!("bad request: {e}") }),
-        };
-        writeln!(out, "{response}")?;
-        out.flush()?;
-    }
-    Ok(())
-}
-
-/// Entry point for the binary's command-line mode. Returns the process exit code.
-pub fn main_with(args: &[String]) -> i32 {
-    if args.len() == 1 && args[0] == "serve" {
-        let stdin = std::io::stdin();
-        let stdout = std::io::stdout();
-        return match serve(stdin.lock(), stdout.lock()) {
-            Ok(()) => 0,
-            Err(_) => 1,
-        };
-    }
-    match run(args) {
-        Ok(doc) => {
-            println!("{doc}");
-            0
-        }
-        Err(e) => {
-            println!("{}", json!({ "error": e }));
-            1
-        }
+/// One request as the extension sends it: a JSON array of the command's arguments
+/// (`["scan-folder","--folder","D:\\Games\\X"]`). Always answers with one JSON document; a bad request or a failed
+/// command is `{"error": ...}`.
+pub fn handle(request: &str) -> Value {
+    match serde_json::from_str::<Vec<String>>(request) {
+        Ok(args) => run(&args).unwrap_or_else(|e| json!({ "error": e })),
+        Err(e) => json!({ "error": format!("bad request: {e}") }),
     }
 }
